@@ -33,3 +33,7 @@ packages/*/0.2.*
 # Cursor (keep MCP config optional; never commit generated rules)
 .cursor/rules/
 .cursor/debug*.log
+
+# Per-store HMAC key for the privacy budget (never commit)
+.fedlearn-local-adapters.json.key
+**/*.json.key

@@ -65,6 +65,98 @@ pub struct LoraDelta {
     pub privacy_cost: f64,
 }
 
+impl LoraLayer {
+    /// Gradient of `mean((x A B - y)^2)` with respect to `A` and `B` for one example.
+    ///
+    /// `x` and `y` must have length `a.rows` (= `b.cols`). Returns `(dA, dB)` shaped like `A`, `B`.
+    pub fn mse_gradient(&self, x: &[f32], y: &[f32]) -> Result<(Matrix, Matrix), FedLearnError> {
+        let d = self.a.rows;
+        let r = self.a.cols;
+        if x.len() != d || y.len() != self.b.cols || self.b.rows != r || y.len() != d {
+            return Err(FedLearnError::DimensionMismatch);
+        }
+        // h = x A  (1 x r)
+        let mut h = vec![0.0_f32; r];
+        for k in 0..r {
+            let mut s = 0.0_f32;
+            for i in 0..d {
+                s += x[i] * self.a.get(i, k);
+            }
+            h[k] = s;
+        }
+        // e = h B - y  (1 x d)
+        let mut e = vec![0.0_f32; d];
+        for j in 0..d {
+            let mut s = 0.0_f32;
+            for k in 0..r {
+                s += h[k] * self.b.get(k, j);
+            }
+            e[j] = s - y[j];
+        }
+        let scale = 2.0 / d as f32;
+        let mut db = Matrix::zeros(r, d);
+        for k in 0..r {
+            for j in 0..d {
+                db.set(k, j, scale * h[k] * e[j]);
+            }
+        }
+        // g = e B^T  (1 x r);  dA = x^T g * scale
+        let mut g = vec![0.0_f32; r];
+        for k in 0..r {
+            let mut s = 0.0_f32;
+            for j in 0..d {
+                s += e[j] * self.b.get(k, j);
+            }
+            g[k] = s;
+        }
+        let mut da = Matrix::zeros(d, r);
+        for i in 0..d {
+            for k in 0..r {
+                da.set(i, k, scale * x[i] * g[k]);
+            }
+        }
+        Ok((da, db))
+    }
+}
+
+impl LoraAdapter {
+    /// Add a session delta to the adapter weights, layer by layer (matched by `layer_idx`).
+    ///
+    /// Validates every layer before mutating anything.
+    pub fn apply_delta(&mut self, delta: &LoraDelta) -> Result<(), FedLearnError> {
+        for ld in &delta.layers {
+            let layer = self
+                .layers
+                .iter()
+                .find(|l| l.layer_idx == ld.layer_idx)
+                .ok_or(FedLearnError::DimensionMismatch)?;
+            if layer.a.rows != ld.da.rows
+                || layer.a.cols != ld.da.cols
+                || layer.b.rows != ld.db.rows
+                || layer.b.cols != ld.db.cols
+                || ld.da.data.len() != layer.a.data.len()
+                || ld.db.data.len() != layer.b.data.len()
+            {
+                return Err(FedLearnError::DimensionMismatch);
+            }
+            if ld.da.data.iter().chain(ld.db.data.iter()).any(|v| !v.is_finite()) {
+                return Err(FedLearnError::DimensionMismatch);
+            }
+        }
+        for ld in &delta.layers {
+            if let Some(layer) = self.layers.iter_mut().find(|l| l.layer_idx == ld.layer_idx) {
+                for (w, d) in layer.a.data.iter_mut().zip(ld.da.data.iter()) {
+                    *w += *d;
+                }
+                for (w, d) in layer.b.data.iter_mut().zip(ld.db.data.iter()) {
+                    *w += *d;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 pub fn validate_rank(rank: usize) -> Result<(), FedLearnError> {
     if !(4..=16).contains(&rank) || rank % 2 != 0 {
         return Err(FedLearnError::InvalidRank { rank });

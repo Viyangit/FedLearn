@@ -134,4 +134,58 @@ impl JsAdapter {
     pub fn d_model(&self) -> u32 {
         self.session.weights.d_model as u32
     }
+
+    #[napi(getter)]
+    pub fn rank(&self) -> u32 {
+        self.session.weights.rank as u32
+    }
+
+    /// Trained LoRA factors for one layer (row-major `a`: d_model×rank, `b`: rank×d_model).
+    #[napi]
+    pub fn layer_weights(&self, layer: u32) -> napi::Result<LayerWeights> {
+        let (a, b) = self
+            .session
+            .weights
+            .weights_flat(layer as usize)
+            .map_err(map_candle)?;
+        Ok(LayerWeights {
+            a: a.into_iter().map(f64::from).collect(),
+            b: b.into_iter().map(f64::from).collect(),
+        })
+    }
+
+    /// Add a flat delta (layer-major: a_0, b_0, a_1, b_1, ...) to the trainable weights in place.
+    #[napi]
+    pub fn add_flat_delta(&mut self, delta: Vec<f64>) -> napi::Result<()> {
+        let vars = self.session.weights.vars_in_order();
+        let expected: usize = vars.iter().map(|v| v.as_tensor().elem_count()).sum();
+        if delta.len() != expected {
+            return Err(napi::Error::from_reason(format!(
+                "flat delta length {} does not match adapter parameter count {}",
+                delta.len(),
+                expected
+            )));
+        }
+        if delta.iter().any(|x| !x.is_finite()) {
+            return Err(napi::Error::from_reason("flat delta contains non-finite values"));
+        }
+        let mut offset = 0usize;
+        for var in vars {
+            let n = var.as_tensor().elem_count();
+            let dims = var.as_tensor().dims().to_vec();
+            let slice: Vec<f32> = delta[offset..offset + n].iter().map(|&x| x as f32).collect();
+            offset += n;
+            let d = candle_core::Tensor::from_vec(slice, dims, var.as_tensor().device())
+                .map_err(map_candle)?;
+            let next = var.as_tensor().add(&d).map_err(map_candle)?;
+            var.set(&next).map_err(map_candle)?;
+        }
+        Ok(())
+    }
+}
+
+#[napi(object)]
+pub struct LayerWeights {
+    pub a: Vec<f64>,
+    pub b: Vec<f64>,
 }

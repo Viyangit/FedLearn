@@ -36,7 +36,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "node -e \"process.exit(0)\""
+    "test": "node --test test/mcp.test.mjs test/e2e-chat-weights.test.mjs"
   },
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",

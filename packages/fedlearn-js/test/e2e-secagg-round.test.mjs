@@ -194,12 +194,15 @@ test("E2E Node SecAggFederationClient -> Rust Axum server with chat-derived DP u
 
     const survivorDeltas = new Map();
     for (const c of clients.slice(0, 3)) {
-      const { dp } = await c.submitChatDpUpdate(chatLogs[c.deviceId], {
+      // Fixed 8-dim seeded vectors keep the exact weighted-sum check below; the Candle-trained
+      // path through `submitChatDpUpdate` is covered by e2e-secagg-candle.test.mjs.
+      const dp = deriveChatDpUpdate(chatLogs[c.deviceId], {
         dimension: 8,
         clipNorm: 1.0,
         noiseMultiplier: 0.02,
         seed: Buffer.alloc(32, c.deviceId.charCodeAt(5))
       });
+      await c.fetchMailboxAndSubmitMaskedInput(dp.delta);
       assert.equal(dp.l2Norm <= 1.0, true);
       survivorDeltas.set(c.deviceId, dp.delta);
     }

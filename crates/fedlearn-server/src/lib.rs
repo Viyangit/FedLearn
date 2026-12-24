@@ -1,5 +1,9 @@
 //! FedLearn aggregation server library and Axum HTTP router.
 //!
+//! Plaintext-DP endpoints (`/round/*`, `/distillation/*`) report `secure_aggregation: false` and
+//! `aggregation_mode: "plaintext_dp"`: clients send locally clipped + Gaussian-noised updates in
+//! the clear and the server sees each one. There is no secure aggregation on those routes.
+//!
 //! Secure aggregation endpoints (`/secagg/round/*`) implement the 5-round
 //! Bonawitz et al. (CCS 2017) protocol with separate Layer A Pedersen norm-bound
 //! proofs and Layer B cohort Geometric Median + proxy-loss gating.
@@ -33,7 +37,9 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    round::{DeviceSubmission, RoundManager},
+    round::{
+        PlaintextDpSubmission, RoundError, RoundManager, RoundState, AGGREGATION_MODE_PLAINTEXT_DP,
+    },
     secagg_round::{SecAggCoordinator, SecAggFinalResult, SecAggPhase, SecAggRoundError, StartSecAggConfig},
     trust::TrustRegistry,
 };
@@ -92,11 +98,16 @@ fn map_secagg_err(err: SecAggRoundError) -> Response {
 
 pub fn build_router(state: AppState) -> Router {
     Router::new()
-        // Legacy plaintext / distillation scaffold routes
+        // Plan 1 plaintext-DP routes (`secure_aggregation: false`, `aggregation_mode: "plaintext_dp"`)
         .route("/round/start", post(start_round))
         .route("/round/register", post(register))
+        .route("/round/collect", post(collect))
         .route("/round/submit", post(submit))
+        .route("/round/aggregate", post(aggregate))
+        .route("/round/status", get(round_status))
+        .route("/round/result", get(round_result))
         .route("/distillation/submit", post(submit_distillation))
+        .route("/distillation/aggregate", post(aggregate_distillation))
         // Plan 2 Bonawitz et al. SecAgg routes (`secure_aggregation: true`)
         .route("/secagg/identity/pin", post(secagg_pin_identity))
         .route("/secagg/identity/directory", get(secagg_get_identities))
@@ -129,9 +140,70 @@ pub fn build_router(state: AppState) -> Router {
         .with_state(state)
 }
 
-#[derive(Debug, Serialize)]
-struct StartRoundResponse {
-    round_id: Uuid,
+/// Softmax temperature for trust-weighted plaintext aggregation.
+const PLAINTEXT_TRUST_TEMPERATURE: f32 = 1.0;
+
+fn map_round_err(err: RoundError) -> Response {
+    let status = match &err {
+        RoundError::UnregisteredDevice(_)
+        | RoundError::DimensionMismatch { .. }
+        | RoundError::NonFinite(_)
+        | RoundError::EmptyUpdate => StatusCode::BAD_REQUEST,
+        RoundError::WrongState { .. }
+        | RoundError::NoParticipants
+        | RoundError::NoSubmissions
+        | RoundError::NoEligibleSubmissions
+        | RoundError::NoResult => StatusCode::CONFLICT,
+    };
+    (
+        status,
+        Json(ApiErrorBody {
+            ok: false,
+            error: err.to_string(),
+        }),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct StartRoundResponse {
+    pub round_id: Uuid,
+    pub state: RoundState,
+    pub secure_aggregation: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RegisterResponse {
+    pub ok: bool,
+    pub round_id: Uuid,
+    pub state: RoundState,
+    pub participant_count: usize,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CollectResponse {
+    pub ok: bool,
+    pub round_id: Uuid,
+    pub state: RoundState,
+    pub participant_count: usize,
+    pub secure_aggregation: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct SubmitResponse {
+    pub ok: bool,
+    pub submission_count: usize,
+    pub secure_aggregation: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct RoundStatusResponse {
+    pub round_id: Option<Uuid>,
+    pub state: RoundState,
+    pub participant_count: usize,
+    pub submission_count: usize,
+    pub secure_aggregation: bool,
+    pub aggregation_mode: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -150,37 +222,129 @@ struct DistillationSubmitRequest {
     soft_labels: Vec<f32>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct DistillationAggregateResponse {
+    pub round_id: Option<Uuid>,
+    pub secure_aggregation: bool,
+    pub aggregation_mode: String,
+    pub aggregate: Vec<f32>,
+}
+
 async fn start_round(State(state): State<AppState>) -> Json<StartRoundResponse> {
     let mut round = state.round.lock().expect("round lock");
     let round_id = round.start_round();
-    Json(StartRoundResponse { round_id })
+    Json(StartRoundResponse {
+        round_id,
+        state: round.state,
+        secure_aggregation: false,
+    })
 }
 
 async fn register(
     State(state): State<AppState>,
     Json(req): Json<RegisterRequest>,
-) -> Json<OkResponse> {
+) -> Response {
     let mut round = state.round.lock().expect("round lock");
-    round.register_device(&req.device_id);
-    Json(OkResponse { ok: true })
+    match round.register_device(&req.device_id) {
+        Ok(participant_count) => Json(RegisterResponse {
+            ok: true,
+            round_id: round.round_id.unwrap_or_else(Uuid::nil),
+            state: round.state,
+            participant_count,
+        })
+        .into_response(),
+        Err(e) => map_round_err(e),
+    }
+}
+
+async fn collect(State(state): State<AppState>) -> Response {
+    let mut round = state.round.lock().expect("round lock");
+    match round.begin_collection() {
+        Ok(()) => Json(CollectResponse {
+            ok: true,
+            round_id: round.round_id.unwrap_or_else(Uuid::nil),
+            state: round.state,
+            participant_count: round.participant_count(),
+            secure_aggregation: false,
+        })
+        .into_response(),
+        Err(e) => map_round_err(e),
+    }
 }
 
 async fn submit(
     State(state): State<AppState>,
-    Json(submission): Json<DeviceSubmission>,
-) -> Json<OkResponse> {
+    Json(submission): Json<PlaintextDpSubmission>,
+) -> Response {
     let mut round = state.round.lock().expect("round lock");
-    round.submit_update(submission);
-    Json(OkResponse { ok: true })
+    match round.submit_update(submission) {
+        Ok(submission_count) => Json(SubmitResponse {
+            ok: true,
+            submission_count,
+            secure_aggregation: false,
+        })
+        .into_response(),
+        Err(e) => map_round_err(e),
+    }
+}
+
+async fn aggregate(State(state): State<AppState>) -> Response {
+    let trust = state.trust.lock().expect("trust lock");
+    let mut round = state.round.lock().expect("round lock");
+    match round.aggregate_plaintext(&trust, PLAINTEXT_TRUST_TEMPERATURE) {
+        Ok(result) => Json(result).into_response(),
+        Err(e) => map_round_err(e),
+    }
+}
+
+async fn round_status(State(state): State<AppState>) -> Json<RoundStatusResponse> {
+    let round = state.round.lock().expect("round lock");
+    Json(RoundStatusResponse {
+        round_id: round.round_id,
+        state: round.state,
+        participant_count: round.participant_count(),
+        submission_count: round.submission_count(),
+        secure_aggregation: false,
+        aggregation_mode: AGGREGATION_MODE_PLAINTEXT_DP.to_string(),
+    })
+}
+
+async fn round_result(State(state): State<AppState>) -> Response {
+    let round = state.round.lock().expect("round lock");
+    match round.cached_result() {
+        Ok(result) => Json(result.clone()).into_response(),
+        Err(e) => map_round_err(e),
+    }
 }
 
 async fn submit_distillation(
     State(state): State<AppState>,
     Json(req): Json<DistillationSubmitRequest>,
-) -> Json<OkResponse> {
+) -> Response {
     let mut round = state.round.lock().expect("round lock");
-    round.submit_soft_labels(req.device_id, req.soft_labels);
-    Json(OkResponse { ok: true })
+    match round.submit_soft_labels(req.device_id, req.soft_labels) {
+        Ok(count) => Json(SubmitResponse {
+            ok: true,
+            submission_count: count,
+            secure_aggregation: false,
+        })
+        .into_response(),
+        Err(e) => map_round_err(e),
+    }
+}
+
+async fn aggregate_distillation(State(state): State<AppState>) -> Response {
+    let round = state.round.lock().expect("round lock");
+    match round.aggregate_soft_labels() {
+        Ok(aggregate) => Json(DistillationAggregateResponse {
+            round_id: round.round_id,
+            secure_aggregation: false,
+            aggregation_mode: AGGREGATION_MODE_PLAINTEXT_DP.to_string(),
+            aggregate,
+        })
+        .into_response(),
+        Err(e) => map_round_err(e),
+    }
 }
 
 #[derive(Debug, Serialize, Deserialize)]

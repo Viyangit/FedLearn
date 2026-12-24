@@ -3,7 +3,11 @@ export { buildPrivacyDashboardText, formatEpsilon, pauseContributions, resumeCon
 export { buildHeatMapModel, normalizeIntensity } from "./browser/heatmap.js";
 export { openAdapterDb, saveAdapterRecord, loadAdapterRecord } from "./browser/adapter_store.js";
 export { validateNoForbiddenFields } from "./browser/adapter_store.js";
-export { LocalAdapter, LocalSession } from "./local_adapter.js";
+export { DEFAULT_LEARNING_RATE, LocalAdapter, LocalSession, TrainingDivergedError } from "./local_adapter.js";
 export { verifyLocalDataFlow } from "./local_adapter.js";
+export { DEFAULT_EMBED_DIM, embedText, extractFeatures } from "./vectorizer.js";
+export { applyGaussianDp, clipL2, fillStandardNormal, l2Norm } from "./dp.js";
+export { BudgetExhaustedError, BudgetTamperedError, DEFAULT_DELTA, DEFAULT_RENYI_ORDERS, DEFAULT_TOTAL_EPSILON, budgetSigningBytes, computeRenyiEpsilon, freshBudget, previewRenyiSpend, renyiGaussianIncrement, signBudget, verifyBudget } from "./privacy_budget.js";
+export { FederationHttpError, PlaintextDpFederationClient, prepareChatUpdate } from "./federation_client.js";
 export { adaptivePct, barWidth, macroProgress, microProgress, personalisationPct, sessionDelta, sessionLabel } from "./personalisation.js";
 export { SecAggFederationClient, deriveChatDpUpdate, expandFpMask, splitSecret32 } from "./secagg_client.js";

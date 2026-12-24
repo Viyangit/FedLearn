@@ -10,7 +10,18 @@ export type JsAdapterInstance = {
     toBytes(): number[];
     readonly numLayers: number;
     readonly dModel: number;
+    readonly rank: number;
+    layerWeights(layer: number): {
+        a: number[];
+        b: number[];
+    };
+    addFlatDelta(delta: number[]): void;
 };
+/** Trained LoRA factors for one layer (row-major `a`: dModel x rank, `b`: rank x dModel). */
+export interface LayerWeightsView {
+    a: Float32Array;
+    b: Float32Array;
+}
 export interface AdapterConfig {
     dModel?: number;
     numLayers?: number;
@@ -36,4 +47,11 @@ export declare class FedLearnAdapter {
     get turnCount(): number;
     get layerCount(): number;
     get dModel(): number;
+    get rank(): number;
+    /** Trained LoRA factors for one layer. */
+    getLayerWeights(layer: number): LayerWeightsView;
+    /** All trainable weights, layer-major: a_0, b_0, a_1, b_1, ... */
+    getFlatWeights(): Float32Array;
+    /** Add a flat delta (same layout as {@link getFlatWeights}) to the trained weights in place. */
+    addFlatDelta(delta: Float32Array | number[]): void;
 }

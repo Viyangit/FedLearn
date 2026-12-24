@@ -2,7 +2,9 @@
  * Node.js Bonawitz et al. (CCS 2017) 5-round Secure Aggregation client,
  * bitwise-compatible with `crates/fedlearn-core/src/crypto/secagg.rs` and `/secagg/round/*`.
  */
-import type { SessionInteraction } from "./local_adapter.js";
+import type { DpConfig } from "./dp.js";
+import { type PreparedChatUpdate } from "./federation_client.js";
+import type { LocalAdapter, SessionInteraction } from "./local_adapter.js";
 import { type NormBoundProof, type QuotientBoundProof } from "./ristretto255.js";
 export interface SecretShare32 {
     x: number;
@@ -121,6 +123,10 @@ export declare function splitSecret32(secret32: Uint8Array, threshold: number, n
 /**
  * Derives a real local feature-hashed ridge/linear gradient step from chat interactions,
  * applies per-client L2 norm clipping (`clipNorm`), and optionally adds calibrated Gaussian DP noise.
+ *
+ * @deprecated Does not train the Candle adapter or spend privacy budget. Use
+ * `SecAggFederationClient.submitChatDpUpdate(adapter, interactions, dpConfig)`. Kept for seeded,
+ * fixed-dimension protocol tests.
  */
 export declare function deriveChatDpUpdate(interactions: readonly SessionInteraction[], options?: ChatDpOptions): ChatDpUpdateResult;
 export interface SecAggClientOptions {
@@ -172,8 +178,16 @@ export declare class SecAggFederationClient {
     }>;
     fetchDirectoryAndShareKeys(): Promise<Round0Directory>;
     fetchMailboxAndSubmitMaskedInput(update: Float32Array | readonly number[]): Promise<Round2MaskedInput>;
-    submitChatDpUpdate(interactions: readonly SessionInteraction[], dpOptions?: ChatDpOptions): Promise<{
-        dp: ChatDpUpdateResult;
+    /**
+     * Train the local Candle adapter on raw chat turns via `prepareChatUpdate` (clip, Gaussian
+     * noise, cumulative Renyi budget), then submit the DP delta as a Round 2 masked input.
+     *
+     * If the noised delta exceeds the round's `max_l2_norm` it is rescaled to fit the norm-bound
+     * proof. Rescaling is post-processing of a DP output, so it does not weaken the guarantee.
+     */
+    submitChatDpUpdate(adapter: LocalAdapter, interactions: SessionInteraction[], dpConfig: DpConfig): Promise<{
+        prepared: PreparedChatUpdate;
+        submitted: Float32Array;
         masked: Round2MaskedInput;
     }>;
     fetchAndSignConsistency(): Promise<ConsistencySignature>;

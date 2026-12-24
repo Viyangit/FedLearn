@@ -28,6 +28,8 @@ pub enum FedLearnError {
     InvalidNoiseMultiplier { noise_multiplier: f32 },
     #[error("Budget state tampered")]
     BudgetTampered,
+    #[error("Privacy budget exhausted: next epsilon {next_epsilon:.4} exceeds total {total_epsilon:.4}")]
+    BudgetExhausted { next_epsilon: f64, total_epsilon: f64 },
     #[error("Session already closed")]
     SessionAlreadyClosed,
     #[error("Empty interaction stream")]

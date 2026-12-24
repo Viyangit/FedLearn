@@ -10,6 +10,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace
 
   determinism-gate:
@@ -26,13 +27,48 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test -p fedlearn-core --test privacy
 
-  js-build:
+  # Builds the native Candle adapter and the Axum server from source, then runs the Node unit,
+  # MCP and loopback end-to-end tests (plaintext DP round, SecAgg round, chat -> weights).
+  node-e2e:
     runs-on: ubuntu-latest
+    env:
+      FEDLEARN_SERVER_BIN: ${{ github.workspace }}/target/debug/fedlearn-server
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            packages/fedlearn-adapter
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-      - run: npm --prefix packages/fedlearn-js ci
-      - run: npm --prefix packages/fedlearn-js run build
+          node-version: "22"
+          cache: npm
 
+      - name: Install workspace dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Build fedlearn-server
+        run: cargo build -p fedlearn-server
+
+      - name: Build native adapter (napi + Candle)
+        run: npm run build:adapter
+
+      - name: Build TypeScript packages
+        run: |
+          npm run build:js
+          npm run build:orchestrator
+          npm run build:mcp
+
+      - name: Adapter tests
+        run: npm --prefix packages/fedlearn-adapter test
+
+      - name: fedlearn-js tests (unit + plaintext DP / SecAgg end-to-end)
+        run: npm run test:js
+
+      - name: MCP tests (stdio server + chat-to-weights end-to-end)
+        run: npm run test:mcp
+
+      - name: Orchestrator tests
+        run: npm run test:orchestrator
