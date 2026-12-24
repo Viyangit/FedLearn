@@ -12,3 +12,6 @@ edition = "2021"
 license = "MIT"
 version = "0.1.0"
 
+[profile.dev.package.curve25519-dalek]
+opt-level = 2
+

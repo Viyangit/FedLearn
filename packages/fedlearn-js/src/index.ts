@@ -24,6 +24,31 @@ export {
   sessionLabel
 } from "./personalisation.js";
 export type { PersonalisationState, SigmoidConfig } from "./personalisation.js";
+export {
+  SecAggFederationClient,
+  deriveChatDpUpdate,
+  expandFpMask,
+  splitSecret32
+} from "./secagg_client.js";
+export type {
+  AdvertisedPeer,
+  ChatDpOptions,
+  ChatDpUpdateResult,
+  ConsistencyBundle,
+  ConsistencyProposal,
+  ConsistencySignature,
+  EncryptedShareEnvelope,
+  KeyAdvertisement,
+  PeerMaskCommitment,
+  Round0Directory,
+  Round1Mailbox,
+  Round1SharePackage,
+  Round2MaskedInput,
+  Round4UnmaskSubmission,
+  SecAggClientOptions,
+  SecAggFinalResult,
+  SecretShare32
+} from "./secagg_client.js";
 
 export interface RuntimeInfo {
   runtime: "browser";

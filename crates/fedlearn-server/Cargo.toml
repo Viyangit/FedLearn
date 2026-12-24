@@ -7,8 +7,16 @@ license = "MIT"
 [dependencies]
 fedlearn-core = { path = "../fedlearn-core" }
 axum = { version = "0.7.5", features = ["json"] }
+ed25519-dalek = { version = "2.1", default-features = false, features = ["alloc", "fast", "zeroize"] }
+rand_chacha = "0.3.1"
+rand_core = "0.6.4"
 serde = { version = "1.0.197", features = ["derive"] }
 serde_json = "1.0.149"
-tokio = { version = "1.37.0", features = ["rt-multi-thread", "macros"] }
+sha2 = "0.10.8"
+tokio = { version = "1.37.0", features = ["rt-multi-thread", "macros", "net", "io-util"] }
 uuid = { version = "1.8.0", features = ["v4", "serde"] }
+
+[dev-dependencies]
+http-body-util = "0.1"
+tower = { version = "0.5", features = ["util"] }
 

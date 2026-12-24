@@ -1,3 +1,9 @@
+//! Legacy non-SecAgg (`secure_aggregation: false`) round manager.
+//!
+//! Secure aggregation (`secure_aggregation: true`) lives in `crate::secagg_round::SecAggCoordinator`
+//! (`Round2MaskedInput`), which retires client-supplied `sketch` fields from security enforcement
+//! and uses Layer A Pedersen norm-bound proofs + Layer B cohort Geometric Median and proxy-loss gating.
+
 use std::collections::{HashMap, HashSet};
 
 use crate::byzantine::filter_by_sketch_consensus;

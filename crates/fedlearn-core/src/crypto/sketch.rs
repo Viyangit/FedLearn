@@ -1,3 +1,13 @@
+//! Optional, non-cryptographic gradient sketch compression utility.
+//!
+//! **Security warning (see `docs/secagg-threat-model.md`, Section 5):**
+//! `CountSketch` is **not** unforgeable and **must not** be used as a Byzantine
+//! security filter on untrusted client submissions. Client-supplied sketches can
+//! be trivially spoofed unless paired with cryptographic zero-knowledge proofs,
+//! and linear projections have non-trivial nullspaces when `output_dim < input_dim`.
+//! Secure aggregation relies instead on `crate::crypto::norm_proof` (Layer A)
+//! and cross-cohort robust aggregation + proxy-loss gating (Layer B).
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
