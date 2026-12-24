@@ -17,7 +17,9 @@ import {
   type KeyObject
 } from "node:crypto";
 
-import type { SessionInteraction } from "./local_adapter.js";
+import type { DpConfig } from "./dp.js";
+import { prepareChatUpdate, type PreparedChatUpdate } from "./federation_client.js";
+import type { LocalAdapter, SessionInteraction } from "./local_adapter.js";
 import {
   FP_MODULUS_BIG,
   QUANT_SCALE,
@@ -488,6 +490,10 @@ function verifyKeyAdvertisement(
 /**
  * Derives a real local feature-hashed ridge/linear gradient step from chat interactions,
  * applies per-client L2 norm clipping (`clipNorm`), and optionally adds calibrated Gaussian DP noise.
+ *
+ * @deprecated Does not train the Candle adapter or spend privacy budget. Use
+ * `SecAggFederationClient.submitChatDpUpdate(adapter, interactions, dpConfig)`. Kept for seeded,
+ * fixed-dimension protocol tests.
  */
 export function deriveChatDpUpdate(
   interactions: readonly SessionInteraction[],
@@ -580,6 +586,20 @@ export function deriveChatDpUpdate(
     clipped,
     epsilonSpent
   };
+}
+
+function projectToL2Ball(v: Float32Array, radius: number): Float32Array {
+  let sq = 0;
+  for (let i = 0; i < v.length; i++) {
+    sq += v[i]! * v[i]!;
+  }
+  const norm = Math.sqrt(sq);
+  const out = new Float32Array(v.length);
+  const scale = norm > radius ? radius / norm : 1;
+  for (let i = 0; i < v.length; i++) {
+    out[i] = Math.fround(v[i]! * scale);
+  }
+  return out;
 }
 
 export interface SecAggClientOptions {
@@ -1075,13 +1095,26 @@ export class SecAggFederationClient {
     return masked;
   }
 
+  /**
+   * Train the local Candle adapter on raw chat turns via `prepareChatUpdate` (clip, Gaussian
+   * noise, cumulative Renyi budget), then submit the DP delta as a Round 2 masked input.
+   *
+   * If the noised delta exceeds the round's `max_l2_norm` it is rescaled to fit the norm-bound
+   * proof. Rescaling is post-processing of a DP output, so it does not weaken the guarantee.
+   */
   public async submitChatDpUpdate(
-    interactions: readonly SessionInteraction[],
-    dpOptions: ChatDpOptions = {}
-  ): Promise<{ dp: ChatDpUpdateResult; masked: Round2MaskedInput }> {
-    const dp = deriveChatDpUpdate(interactions, dpOptions);
-    const masked = await this.fetchMailboxAndSubmitMaskedInput(dp.delta);
-    return { dp, masked };
+    adapter: LocalAdapter,
+    interactions: SessionInteraction[],
+    dpConfig: DpConfig
+  ): Promise<{ prepared: PreparedChatUpdate; submitted: Float32Array; masked: Round2MaskedInput }> {
+    const dir = this.cachedDirectory;
+    if (!dir) {
+      throw new Error("Round 1 must complete before submitting a chat update");
+    }
+    const prepared = await prepareChatUpdate(adapter, interactions, dpConfig);
+    const submitted = projectToL2Ball(prepared.dpUpdate, dir.max_l2_norm * 0.999);
+    const masked = await this.fetchMailboxAndSubmitMaskedInput(submitted);
+    return { prepared, submitted, masked };
   }
 
   public async fetchAndSignConsistency(): Promise<ConsistencySignature> {

@@ -27,7 +27,11 @@ test("every guaranteed local turn increments session by one", async () => {
 
     const after = await LocalAdapter.load(userId);
     assert.equal(after.snapshot().sessionCount, s0 + 10);
-    assert.ok(after.snapshot().budgetState.consumedEpsilon > 0);
+    // Local learning releases nothing off-device, so it spends no privacy budget; epsilon is only
+    // consumed when a DP update is exported (PlaintextDpFederationClient.prepareChatUpdate).
+    assert.equal(after.snapshot().budgetState.consumedEpsilon, 0);
+    const trainedB = after.snapshot().layers.some((l) => l.b.some((v) => v !== 0));
+    assert.ok(trainedB, "chat turns should train the Candle LoRA weights");
   } finally {
     if (prev === undefined) {
       delete process.env.FEDLEARN_LOCAL_STORE;

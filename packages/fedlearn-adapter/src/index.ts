@@ -25,7 +25,16 @@ export type JsAdapterInstance = {
   toBytes(): number[];
   readonly numLayers: number;
   readonly dModel: number;
+  readonly rank: number;
+  layerWeights(layer: number): { a: number[]; b: number[] };
+  addFlatDelta(delta: number[]): void;
 };
+
+/** Trained LoRA factors for one layer (row-major `a`: dModel x rank, `b`: rank x dModel). */
+export interface LayerWeightsView {
+  a: Float32Array;
+  b: Float32Array;
+}
 
 export interface AdapterConfig {
   dModel?: number;
@@ -121,6 +130,7 @@ export class FedLearnAdapter {
     const cfg = mergeConfig({
       dModel: js.dModel,
       numLayers: js.numLayers,
+      rank: js.rank,
       learningRate: lr,
     });
     return FedLearnAdapter.fromJs(js, cfg);
@@ -136,6 +146,40 @@ export class FedLearnAdapter {
 
   get dModel(): number {
     return this.js.dModel;
+  }
+
+  get rank(): number {
+    return this.js.rank;
+  }
+
+  /** Trained LoRA factors for one layer. */
+  getLayerWeights(layer: number): LayerWeightsView {
+    const w = this.js.layerWeights(layer);
+    return { a: Float32Array.from(w.a), b: Float32Array.from(w.b) };
+  }
+
+  /** All trainable weights, layer-major: a_0, b_0, a_1, b_1, ... */
+  getFlatWeights(): Float32Array {
+    const parts: Float32Array[] = [];
+    let total = 0;
+    for (let l = 0; l < this.layerCount; l += 1) {
+      const w = this.getLayerWeights(l);
+      parts.push(w.a, w.b);
+      total += w.a.length + w.b.length;
+    }
+    const out = new Float32Array(total);
+    let off = 0;
+    for (const p of parts) {
+      out.set(p, off);
+      off += p.length;
+    }
+    return out;
+  }
+
+  /** Add a flat delta (same layout as {@link getFlatWeights}) to the trained weights in place. */
+  addFlatDelta(delta: Float32Array | number[]): void {
+    const d = delta instanceof Float32Array ? Array.from(delta) : [...delta];
+    this.js.addFlatDelta(d);
   }
 }
 

@@ -113,23 +113,23 @@ flowchart LR
 **Simple:** ensures updates are privacy-preserving and budgeted.  
 **Technical:** applies clipping/noise and tracks cumulative privacy spend.
 
-- `dpSgdStep(...)`  
-  - Responsibility: clip per-sample gradients and add calibrated noise.  
-  - Inputs/Outputs: batch gradients + config -> noised aggregate gradient.  
-  - Called by: contribution path.  
-  - Invariant: noise added exactly once in approved path.
+- `dp_sgd_step(...)` (Rust) / `applyGaussianDp(...)` (TS)  
+  - Responsibility: clip to `clip_norm` and add Gaussian noise (sigma = z * clip_norm).  
+  - Inputs/Outputs: gradients or flat LoRA delta + config -> noised update.  
+  - Called by: DP export (`prepareChatUpdate`), never by local learning.  
+  - Invariant: noise added exactly once per release; wasm32 refuses noise without a seeded RNG.
 
-- `renyiAccountant.step(...)` and `computeEpsilon(...)`  
-  - Responsibility: track moments and compute privacy spend.  
-  - Inputs/Outputs: step parameters -> updated epsilon state.  
-  - Called by: contribution and budget update flow.  
-  - Invariant: numeric consistency against reference checks.
+- `RenyiAccountant::preview_moments(...)` / `epsilon_for(...)` (Rust), `previewRenyiSpend(...)` (TS)  
+  - Responsibility: cumulative Renyi moments over orders 2..128, epsilon at delta = 1e-5.  
+  - Inputs/Outputs: stored moments + (z, q) -> next cumulative epsilon.  
+  - Called by: budget preview/commit.  
+  - Invariant: Rust and TS produce identical moments and HMAC signing bytes.
 
-- `budget.verifyAndUpdate(...)`  
-  - Responsibility: protect/validate budget state integrity and exhaustion logic.  
-  - Inputs/Outputs: signed state + new usage -> updated signed state or error.  
-  - Called by: pre/post contribution flow.  
-  - Invariant: tampered state is rejected or reset per policy.
+- `BudgetState::try_consume(...)` (Rust) / `LocalAdapter.commitBudgetSpend(...)` (TS)  
+  - Responsibility: verify the HMAC-SHA256 budget record, then compose one release.  
+  - Inputs/Outputs: signed state + (z, q) -> re-signed state, or `BudgetExhausted` / `BudgetTamperedError`.  
+  - Called by: DP export only. Local on-device learning spends no budget.  
+  - Invariant: exhaustion and tamper checks fail before any weights, moments or counters change.
 
 ## 4) Session Module (`session/*`)
 **Simple:** contains private in-session learning that should never persist raw state.  
@@ -271,8 +271,8 @@ At each sector closeout:
   - `crates/fedlearn-core/src/privacy/renyi.rs`
   - `crates/fedlearn-core/src/privacy/budget.rs`
 - New functions:
-  - `dp_sgd_step(gradients, clip_norm, noise_multiplier)` -> clipped aggregate scaffold
-  - `RenyiAccountant.step(sigma)` and `compute_epsilon(delta)` -> privacy spend scaffold
+  - `dp_sgd_step(gradients, clip_norm, noise_multiplier)` -> clipped aggregate scaffold (now adds real Gaussian noise; see "Real Private Federated Learning Pass")
+  - `RenyiAccountant.step(sigma)` and `compute_epsilon(delta)` -> privacy spend scaffold (superseded by cumulative moments in `BudgetState`)
   - `BudgetState.sign(secret)` and `verify(secret)` -> tamper-evident integrity checks
 - Validation:
   - `crates/fedlearn-core/tests/privacy.rs` (config validation, epsilon trend, budget tamper detection).
@@ -312,7 +312,7 @@ At each sector closeout:
   - `register_device(device_id)` -> participant tracking in registration state
   - `begin_collection/filtering/aggregation/distribution/complete_round()` -> state transitions
   - `submit_update(submission)` -> in-memory update collection for registered devices
-- New API endpoints (local scaffold):
+- New API endpoints (local scaffold; full plaintext-DP lifecycle in "Real Private Federated Learning Pass"):
   - `POST /round/start`
   - `POST /round/register`
   - `POST /round/submit`
@@ -427,3 +427,21 @@ At each sector closeout:
     - `artifacts/release_hardening/benchmark_results.json`
     - `artifacts/release_hardening/adversarial_calibration_report.json`
     - `artifacts/release_hardening/non_iid_summary.json`
+
+## Current Implemented Snapshot (Real Private Federated Learning Pass)
+- Chat -> trainer wiring:
+  - `embed_text` / `embedText` (feature-hashed, unit-RMS) turn raw chat into Candle LoRA training pairs.
+  - `LocalAdapter.trainOnInteractions(...)` / `apply(...)` train the native adapter, consolidate EWC, persist the checkpoint and return `{ losses, averageLoss, rawDelta }`.
+  - Default learning rate `DEFAULT_LEARNING_RATE = 2`; divergent steps (non-finite, loss > 1e3 or step norm > 50) throw `TrainingDivergedError` and keep the last good checkpoint.
+- Privacy budget:
+  - Local learning spends no budget. Only DP exports via `prepareChatUpdate(...)` call `commitBudgetSpend(z, q)`.
+  - Cumulative Renyi moments, HMAC-SHA256 signed in Rust and TS; `BudgetExhaustedError` before any mutation.
+- Federation:
+  - `PlaintextDpFederationClient` + `/round/start|register|collect|submit|aggregate`, `GET /round/status|result` (`aggregation_mode: "plaintext_dp"`, `secure_aggregation: false`).
+  - `SecAggFederationClient.submitChatDpUpdate(adapter, interactions, dpConfig)` uses the same `prepareChatUpdate`, then projects into the round's `max_l2_norm` before masking.
+- Validation:
+  - `packages/fedlearn-js/test/e2e-federation-round.test.mjs`, `e2e-secagg-candle.test.mjs`, `learning-rate.test.mjs`
+  - `packages/fedlearn-mcp/test/e2e-chat-weights.test.mjs`
+  - `crates/fedlearn-server/tests/e2e_http_round.rs`
+  - CI `node-e2e` job builds the native adapter + server on Linux and runs Rust, Node, MCP and end-to-end tests.
+- Known limits: see `docs/plaintext-dp-federation.md` ("Known limits").

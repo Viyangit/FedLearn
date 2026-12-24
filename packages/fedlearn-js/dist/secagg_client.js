@@ -3,6 +3,7 @@
  * bitwise-compatible with `crates/fedlearn-core/src/crypto/secagg.rs` and `/secagg/round/*`.
  */
 import { createCipheriv, createDecipheriv, createHash, createPrivateKey, createPublicKey, diffieHellman, hkdfSync, randomBytes, sign as edSign, verify as edVerify } from "node:crypto";
+import { prepareChatUpdate } from "./federation_client.js";
 import { FP_MODULUS_BIG, QUANT_SCALE, addL, commitFpMaskVector, commitSignedVector, deriveDeterministicScalar, encodePoint, encodeScalar, maxQuantizedSqNorm, modL, mulL, proveL2NormBound, proveQuotientBound, subL } from "./ristretto255.js";
 const ED25519_PKCS8_PREFIX = Buffer.from("302e020100300506032b657004220420", "hex");
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
@@ -241,6 +242,10 @@ function verifyKeyAdvertisement(ad, pinnedIdentities) {
 /**
  * Derives a real local feature-hashed ridge/linear gradient step from chat interactions,
  * applies per-client L2 norm clipping (`clipNorm`), and optionally adds calibrated Gaussian DP noise.
+ *
+ * @deprecated Does not train the Candle adapter or spend privacy budget. Use
+ * `SecAggFederationClient.submitChatDpUpdate(adapter, interactions, dpConfig)`. Kept for seeded,
+ * fixed-dimension protocol tests.
  */
 export function deriveChatDpUpdate(interactions, options = {}) {
     const dim = options.dimension ?? 16;
@@ -321,6 +326,19 @@ export function deriveChatDpUpdate(interactions, options = {}) {
         clipped,
         epsilonSpent
     };
+}
+function projectToL2Ball(v, radius) {
+    let sq = 0;
+    for (let i = 0; i < v.length; i++) {
+        sq += v[i] * v[i];
+    }
+    const norm = Math.sqrt(sq);
+    const out = new Float32Array(v.length);
+    const scale = norm > radius ? radius / norm : 1;
+    for (let i = 0; i < v.length; i++) {
+        out[i] = Math.fround(v[i] * scale);
+    }
+    return out;
 }
 /**
  * Node.js Bonawitz SecAgg client implementing all 5 protocol rounds + Layer A Ristretto255 norm proofs.
@@ -728,10 +746,22 @@ export class SecAggFederationClient {
         await this.postJson("/secagg/round/submit", masked);
         return masked;
     }
-    async submitChatDpUpdate(interactions, dpOptions = {}) {
-        const dp = deriveChatDpUpdate(interactions, dpOptions);
-        const masked = await this.fetchMailboxAndSubmitMaskedInput(dp.delta);
-        return { dp, masked };
+    /**
+     * Train the local Candle adapter on raw chat turns via `prepareChatUpdate` (clip, Gaussian
+     * noise, cumulative Renyi budget), then submit the DP delta as a Round 2 masked input.
+     *
+     * If the noised delta exceeds the round's `max_l2_norm` it is rescaled to fit the norm-bound
+     * proof. Rescaling is post-processing of a DP output, so it does not weaken the guarantee.
+     */
+    async submitChatDpUpdate(adapter, interactions, dpConfig) {
+        const dir = this.cachedDirectory;
+        if (!dir) {
+            throw new Error("Round 1 must complete before submitting a chat update");
+        }
+        const prepared = await prepareChatUpdate(adapter, interactions, dpConfig);
+        const submitted = projectToL2Ball(prepared.dpUpdate, dir.max_l2_norm * 0.999);
+        const masked = await this.fetchMailboxAndSubmitMaskedInput(submitted);
+        return { prepared, submitted, masked };
     }
     async fetchAndSignConsistency() {
         const proposal = await this.getJson(`/secagg/round/consistency/${encodeURIComponent(this.deviceId)}`);
