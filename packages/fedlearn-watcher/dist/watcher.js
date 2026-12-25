@@ -1,4 +1,4 @@
-import { LocalAdapter } from "fedlearn-core";
+import { LocalAdapter, learnStyleFromMessages, renderStyleGuide } from "fedlearn-core";
 import { CursorReader } from "./cursorReader.js";
 import { findCursorStateDbPath } from "./findCursorStore.js";
 import { findWorkspaceStateDbForFolder } from "./workspaceResolve.js";
@@ -95,6 +95,7 @@ export class FedLearnWatcherRun {
         }
         const adapter = await LocalAdapter.load(this.opts.userId);
         let successPairs = 0;
+        const learnedUserMessages = [];
         for (const p of newPairs) {
             try {
                 const session = adapter.beginSession(`watcher-${now}-${p.pairH.slice(0, 8)}`);
@@ -102,6 +103,7 @@ export class FedLearnWatcherRun {
                 await adapter.apply(await session.close());
                 pairSet.add(p.pairH);
                 state.recentUserMessages.push(p.user);
+                learnedUserMessages.push(p.user);
                 successPairs += 1;
             }
             catch {
@@ -109,8 +111,9 @@ export class FedLearnWatcherRun {
             }
         }
         if (successPairs > 0) {
+            const style = await learnStyleFromMessages(this.opts.userId, learnedUserMessages);
             const reloaded = await LocalAdapter.load(this.opts.userId);
-            writeFedlearnGeneratedMdcSync(this.opts.workspaceRoot, reloaded, state.recentUserMessages);
+            writeFedlearnGeneratedMdcSync(this.opts.workspaceRoot, reloaded, state.recentUserMessages, renderStyleGuide(style));
             this.opts.onLearned?.({ pairs: successPairs });
         }
         this.persistState(state, pendingOut, consumedSet, pairSet);

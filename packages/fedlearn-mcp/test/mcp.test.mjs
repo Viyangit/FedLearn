@@ -1,5 +1,6 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
 
 import { startMcpServer } from "./helpers.mjs";
 
@@ -14,6 +15,7 @@ test("MCP tools: pre_turn, get_personalization_context, learn_from_turn (idempot
     assert.deepEqual(names, [
       "flush_conversation",
       "get_personalization_context",
+      "get_style_profile",
       "learn_from_turn",
       "pre_turn"
     ]);
@@ -63,6 +65,54 @@ test("MCP tools: pre_turn, get_personalization_context, learn_from_turn (idempot
     assert.match(flushed, /already applying every turn/);
     assert.match(flushed, /sessionsRetained=2/);
 
+    assert.equal(srv.fetchAttempts(), "", "no network egress attempted");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("MCP wording profile: learn_from_turn records the user's wording; context and get_style_profile return it", async () => {
+  const srv = await startMcpServer({ FEDLEARN_USER_ID: "mcp-style-user" });
+  try {
+    const empty = await srv.callTool("get_style_profile", {});
+    assert.match(empty, /No wording profile yet: 0 message/);
+
+    const inputs = [
+      "could we just push this to git ??",
+      "now what is working and what is left",
+      "could we just add a test for it ??",
+      "my token is sk-abcdef1234567890abcdef could we just rotate it ??"
+    ];
+    for (const [i, input] of inputs.entries()) {
+      await srv.callTool("learn_from_turn", {
+        conversationId: "conv-style",
+        input,
+        output: "Done. Here is what changed in the repository.",
+        turnId: `style-${i}`
+      });
+    }
+    // A duplicate turnId must not be counted twice.
+    await srv.callTool("learn_from_turn", {
+      conversationId: "conv-style",
+      input: inputs[0],
+      output: "Done.",
+      turnId: "style-0"
+    });
+
+    const profile = await srv.callTool("get_style_profile", {});
+    assert.match(profile, /Learned locally from 4 of the user's messages/);
+    assert.match(profile, /"could we just"/);
+    assert.match(profile, /uses "\?\?" for questions/);
+    assert.doesNotMatch(profile, /sk-abcdef/);
+    assert.doesNotMatch(profile, /repository/, "assistant replies are not part of the user's wording");
+
+    const ctx = await srv.callTool("get_personalization_context", { conversationId: "conv-style" });
+    assert.match(ctx, /The user's wording:/);
+    assert.match(ctx, /"could we just"/);
+
+    const styleFile = srv.storePath.replace(/\.json$/, ".style.json");
+    const raw = fs.readFileSync(styleFile, "utf-8");
+    assert.doesNotMatch(raw, /sk-abcdef/, "secret never written to disk");
     assert.equal(srv.fetchAttempts(), "", "no network egress attempted");
   } finally {
     await srv.close();

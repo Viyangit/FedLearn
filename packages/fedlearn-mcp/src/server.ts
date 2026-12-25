@@ -2,7 +2,15 @@ import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
 
-import { LocalAdapter, macroProgress, personalisationPct } from "fedlearn-core";
+import {
+  LocalAdapter,
+  MIN_MESSAGES_FOR_GUIDE,
+  learnStyleFromMessages,
+  loadStyleProfile,
+  macroProgress,
+  personalisationPct,
+  renderStyleGuide
+} from "fedlearn-core";
 
 type TurnArgs = {
   userId: string;
@@ -165,8 +173,26 @@ async function getPersonalizationContext(args: PersonalizationContextArgs): Prom
     `tone=${inferred.toneHint}, format=${inferred.formatPreference}, detail=${inferred.detailPreference}, ` +
     `confidence=${confidence}. ${fallbackNote}`;
 
+  const guide = renderStyleGuide(await loadStyleProfile(args.userId));
+  const text = guide ? `${styleContext}\n\nThe user's wording:\n${guide}` : styleContext;
   return {
-    content: [{ type: "text", text: styleContext }]
+    content: [{ type: "text", text }]
+  };
+}
+
+async function getStyleProfile(userId: string): Promise<LearnFromTurnToolResponse> {
+  const profile = await loadStyleProfile(userId);
+  const guide = renderStyleGuide(profile);
+  return {
+    content: [
+      {
+        type: "text",
+        text:
+          guide ||
+          `No wording profile yet: ${profile.messageCount} message(s) observed, ` +
+            `need ${MIN_MESSAGES_FOR_GUIDE}. Use a neutral style.`
+      }
+    ]
   };
 }
 
@@ -197,6 +223,7 @@ async function learnFromTurn(args: TurnArgs): Promise<LearnFromTurnToolResponse>
   const session = state.adapter.beginSession(`${args.conversationId}-${Date.now()}`);
   await session.learn([{ input: args.input, output: args.output }]);
   await state.adapter.apply(await session.close());
+  await learnStyleFromMessages(args.userId, [args.input]);
 
   const snapshot = state.adapter.snapshot();
   state.sessions = snapshot.sessionCount;
@@ -280,7 +307,8 @@ const server = new McpServer(
       "Strict flow required for each response: " +
       "1) call pre_turn first for immediate progress update, " +
       "2) call get_personalization_context before drafting the final answer, " +
-      "3) condition the answer style/format/detail on the returned context, " +
+      "3) condition the answer style/format/detail on the returned context, mirroring the user's " +
+      "wording (vocabulary, phrases, punctuation) when a wording section is present, " +
       "4) after final answer generation, call learn_from_turn with the user input and assistant output. " +
       "If context retrieval fails, continue with neutral style and still call learn_from_turn."
   }
@@ -348,6 +376,23 @@ server.registerTool(
       latestInput,
       turnId
     });
+  }
+);
+
+server.registerTool(
+  "get_style_profile",
+  {
+    title: "Get the user's local wording profile",
+    description:
+      "Returns the user's frequent words, repeated phrases, openers, punctuation habits and a few " +
+      "redacted example sentences, learned locally from their messages, so replies can mirror their wording.",
+    inputSchema: z.object({
+      userId: z.string().optional().describe("Stable user id for local persistence")
+    })
+  },
+  async ({ userId }) => {
+    const resolvedUserId = userId ?? envVar("FEDLEARN_USER_ID") ?? "fedlearn-mcp-user";
+    return getStyleProfile(resolvedUserId);
   }
 );
 

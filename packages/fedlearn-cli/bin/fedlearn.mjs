@@ -99,10 +99,14 @@ Usage:
   fedlearn --once           One-shot dashboard, then exit
   fedlearn watch            Cursor disk watcher (workspace = current directory)
   fedlearn inspect          Inspect Cursor DB paths and extracted turns
+  fedlearn style            Show the local wording profile (--json for raw summary)
+  fedlearn style reset      Delete the local wording profile
   fedlearn help             This message
 
 User id: FEDLEARN_USER_ID, else OS username, else "fedlearn-user".
 Shared store: FEDLEARN_LOCAL_STORE (absolute path).
+Wording profile: FEDLEARN_STYLE_STORE, else <FEDLEARN_LOCAL_STORE>.style.json, else
+./.fedlearn-style-profiles.json. Redacted, local only, never sent to a federation server.
 Tune gauge: FEDLEARN_MIDPOINT, FEDLEARN_STEEPNESS.
 
 For SQLite / better-sqlite3 notes see @viyrockan/fedlearn-watcher.
@@ -148,6 +152,11 @@ async function main() {
   if (first === "inspect") {
     const args = withWorkspaceRoot(argv.slice(1), "inspect");
     process.exitCode = await runNode(watchBin, args);
+    return;
+  }
+
+  if (first === "style") {
+    process.exitCode = await runNode(watchBin, ["style", ...argv.slice(1)]);
     return;
   }
 
