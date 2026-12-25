@@ -1,0 +1,85 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fedlearn-watcher-wording-"));
+const styleStore = path.join(tmpDir, "style.json");
+process.env.FEDLEARN_STYLE_STORE = styleStore;
+process.env.FEDLEARN_LOCAL_STORE = path.join(tmpDir, "store.json");
+
+const { writeFedlearnGeneratedMdcSync } = await import("../dist/rulesWriter.js");
+const { learnStyleFromMessages, renderStyleGuide } = await import("fedlearn-core");
+
+const watcherBin = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "fedlearn-watcher.mjs");
+
+const fakeAdapter = {
+  memorySummary: () => ({
+    userId: "wording-user",
+    sessionsRetained: 4,
+    lastUpdated: 0,
+    rank: 4,
+    autoAdjustedRankLabel: "r=4 (auto-adjusted)",
+    consumedEpsilon: 0,
+    totalEpsilon: 8,
+    contributionEnabled: true
+  })
+};
+
+const MESSAGES = [
+  "could we just push this to git ??",
+  "now what is working and what is left",
+  "could we just add a test for it ??",
+  "now what is next ??"
+];
+
+test("rules file gets a 'The user's wording' section from the local profile", async () => {
+  const workspace = fs.mkdtempSync(path.join(tmpDir, "ws-"));
+  const before = path.join(workspace, ".cursor", "rules", "fedlearn.generated.mdc");
+
+  writeFedlearnGeneratedMdcSync(workspace, fakeAdapter, ["hi"], "");
+  assert.match(fs.readFileSync(before, "utf8"), /Not enough messages yet to learn the user's wording/);
+
+  const profile = await learnStyleFromMessages("wording-user", MESSAGES);
+  writeFedlearnGeneratedMdcSync(workspace, fakeAdapter, MESSAGES, renderStyleGuide(profile));
+  const mdc = fs.readFileSync(before, "utf8");
+  assert.match(mdc, /^---\n/);
+  assert.match(mdc, /alwaysApply: true/);
+  assert.match(mdc, /## The user's wording/);
+  assert.match(mdc, /"could we just"/);
+  assert.match(mdc, /uses "\?\?" for questions/);
+  assert.match(mdc, /do not copy typos/);
+});
+
+test("ensureGitignore adds the profile and generated rule without duplicating entries", async () => {
+  const { ensureGitignore } = await import("../dist/gitignore.js");
+  const workspace = fs.mkdtempSync(path.join(tmpDir, "gi-"));
+  const gi = path.join(workspace, ".gitignore");
+  fs.writeFileSync(gi, "node_modules/\r\n.fedlearn/\r\n");
+  ensureGitignore(workspace);
+  ensureGitignore(workspace);
+  const lines = fs.readFileSync(gi, "utf8").split(/\r?\n/).map((l) => l.trim());
+  for (const entry of [".fedlearn/", ".fedlearn-style-profiles.json", ".cursor/rules/fedlearn.generated.mdc"]) {
+    assert.equal(lines.filter((l) => l === entry).length, 1, entry);
+  }
+});
+
+test("`fedlearn-watcher style` shows, `--json` summarises and `style reset` deletes the profile", () => {
+  const env = { ...process.env, FEDLEARN_USER_ID: "wording-user", FEDLEARN_STYLE_STORE: styleStore };
+  const shown = execFileSync(process.execPath, [watcherBin, "style"], { env, encoding: "utf-8" });
+  assert.match(shown, /userId: wording-user/);
+  assert.match(shown, /"could we just"/);
+
+  const json = JSON.parse(execFileSync(process.execPath, [watcherBin, "style", "--json"], { env, encoding: "utf-8" }));
+  assert.equal(json.userId, "wording-user");
+  assert.equal(json.store, styleStore);
+  assert.ok(json.topPhrases.includes("could we just"));
+
+  const reset = execFileSync(process.execPath, [watcherBin, "style", "reset"], { env, encoding: "utf-8" });
+  assert.match(reset, /deleted/);
+  const after = execFileSync(process.execPath, [watcherBin, "style"], { env, encoding: "utf-8" });
+  assert.match(after, /Only 0 message\(s\) observed/);
+});

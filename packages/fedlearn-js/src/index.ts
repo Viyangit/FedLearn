@@ -28,6 +28,20 @@ export type {
   TrainingExample
 } from "./local_adapter.js";
 export { DEFAULT_EMBED_DIM, embedText, extractFeatures } from "./vectorizer.js";
+export {
+  MIN_MESSAGES_FOR_GUIDE,
+  emptyStyleProfile,
+  learnStyleFromMessages,
+  loadStyleProfile,
+  observeMessage,
+  redactForStyle,
+  renderStyleGuide,
+  resetStyleProfile,
+  saveStyleProfile,
+  styleStorePath,
+  summarizeStyle
+} from "./style_profile.js";
+export type { StyleProfile, StyleSummary } from "./style_profile.js";
 export { applyGaussianDp, clipL2, fillStandardNormal, l2Norm } from "./dp.js";
 export type { DpConfig, DpResult } from "./dp.js";
 export {

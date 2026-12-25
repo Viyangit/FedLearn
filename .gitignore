@@ -36,4 +36,6 @@ packages/*/0.2.*
 
 # Per-store HMAC key for the privacy budget (never commit)
 .fedlearn-local-adapters.json.key
+.fedlearn-style-profiles.json
+**/*.style.json
 **/*.json.key
