@@ -99,14 +99,19 @@ Usage:
   fedlearn --once           One-shot dashboard, then exit
   fedlearn watch            Cursor disk watcher (workspace = current directory)
   fedlearn inspect          Inspect Cursor DB paths and extracted turns
-  fedlearn style            Show the local wording profile (--json for raw summary)
-  fedlearn style reset      Delete the local wording profile
+  fedlearn style            Preview the local wording profile (opt-in; nothing shared yet)
+  fedlearn style enable     Start collecting wording locally
+  fedlearn style disable    Stop collecting and sharing; keep the local profile
+  fedlearn style approve w  Approve one observed word for sharing
+  fedlearn style reset      Delete the profile and clear it from the Cursor rules file
   fedlearn help             This message
 
 User id: FEDLEARN_USER_ID, else OS username, else "fedlearn-user".
 Shared store: FEDLEARN_LOCAL_STORE (absolute path).
 Wording profile: FEDLEARN_STYLE_STORE, else <FEDLEARN_LOCAL_STORE>.style.json, else
-./.fedlearn-style-profiles.json. Redacted, local only, never sent to a federation server.
+./.fedlearn-style-profiles.json. Off until fedlearn style enable. Shared text is habits plus
+words you approve; Cursor or an MCP client may include that text in the model prompt.
+It is not sent to a FedLearn federation server.
 Tune gauge: FEDLEARN_MIDPOINT, FEDLEARN_STEEPNESS.
 
 For SQLite / better-sqlite3 notes see @viyrockan/fedlearn-watcher.

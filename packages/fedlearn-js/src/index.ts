@@ -30,16 +30,22 @@ export type {
 export { DEFAULT_EMBED_DIM, embedText, extractFeatures } from "./vectorizer.js";
 export {
   MIN_MESSAGES_FOR_GUIDE,
+  StyleStoreCorruptError,
+  approveStyleWords,
   emptyStyleProfile,
   learnStyleFromMessages,
   loadStyleProfile,
   observeMessage,
   redactForStyle,
   renderStyleGuide,
+  renderStylePreview,
   resetStyleProfile,
   saveStyleProfile,
+  setStyleEnabled,
+  sharedWords,
   styleStorePath,
-  summarizeStyle
+  summarizeStyle,
+  unapproveStyleWords
 } from "./style_profile.js";
 export type { StyleProfile, StyleSummary } from "./style_profile.js";
 export { applyGaussianDp, clipL2, fillStandardNormal, l2Norm } from "./dp.js";

@@ -448,13 +448,16 @@ At each sector closeout:
 
 ## Current Implemented Snapshot (Local Wording Profile)
 - Why: nothing reads the trained LoRA weights when generating replies, so personalization is delivered as text the assistant can follow.
-- New module `packages/fedlearn-js/src/style_profile.ts`:
+- Module `packages/fedlearn-js/src/style_profile.ts`:
+  - Off until `fedlearn style enable`. While off, messages are not collected and nothing is shared.
   - `redactForStyle(text)` removes code, URLs, emails, file paths, API keys/tokens, hex blobs and 4+ digit runs before anything is counted.
-  - `observeMessage(profile, text)` updates decayed counts (0.98 per message) of content words, 2-4 word phrases, openers and punctuation habits (lowercase, "??", "!!", "...", emoji, missing final full stop, " ,"), plus up to 5 short redacted example sentences.
-  - `renderStyleGuide(profile)` produces the "user's wording" instructions (after 3 messages); `summarizeStyle(profile)` returns the structured summary.
-  - Storage: `FEDLEARN_STYLE_STORE`, else `<FEDLEARN_LOCAL_STORE>.style.json`, else `./.fedlearn-style-profiles.json`; `localStorage` in browsers. Only user messages are observed; the profile is never part of a federation payload.
+  - Tokenizer keeps combining marks, so Tamil, Hindi and similar scripts stay whole words.
+  - Shared guide (`renderStyleGuide`) contains aggregate habits and only words the user approved. Phrases, openers and example sentences stay local and appear in `fedlearn style` preview.
+  - The guide states that Cursor rules and MCP tool results are included in the prompt sent to the assistant's model. The text is not sent to a FedLearn federation server.
+  - Store updates are locked and serialized. A corrupt store throws `StyleStoreCorruptError` and is left untouched.
+  - Storage: `FEDLEARN_STYLE_STORE`, else `<FEDLEARN_LOCAL_STORE>.style.json`, else `./.fedlearn-style-profiles.json`.
 - Consumers:
-  - Watcher: learns from each new Cursor user message and writes a "The user's wording" section into `.cursor/rules/fedlearn.generated.mdc`; `ensureGitignore` now also ignores the profile file and the generated rule.
-  - MCP: `learn_from_turn` records the user's input; `get_personalization_context` appends the wording guide; new `get_style_profile` tool.
-  - CLI: `fedlearn style`, `fedlearn style --json`, `fedlearn style reset`.
+  - Watcher writes the shared guide into `.cursor/rules/fedlearn.generated.mdc` only when sharing is on.
+  - MCP: `learn_from_turn` records input only when opted in; `get_personalization_context` and `get_style_profile` return the shared guide.
+  - CLI: `fedlearn style`, `style enable`, `style disable`, `style approve <word>`, `style reset`. Reset and disable also clear the wording section of the generated rules file.
 - Validation: `packages/fedlearn-js/test/style-profile.test.mjs`, `packages/fedlearn-mcp/test/mcp.test.mjs`, `packages/fedlearn-watcher/test/wording.test.mjs`, `packages/fedlearn-cli/test/cli.test.mjs`.

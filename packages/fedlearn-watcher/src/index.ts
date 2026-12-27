@@ -6,7 +6,7 @@ export { extractTurnsFromJson, type CursorTurn } from "./extractTurns.js";
 export { extractStyleHints } from "./styleHints.js";
 export { ensureGitignore } from "./gitignore.js";
 export { loadWatcherState, saveWatcherState, watcherStatePath } from "./stateFile.js";
-export { writeFedlearnGeneratedMdcSync } from "./rulesWriter.js";
+export { clearSharedWordingSync, writeFedlearnGeneratedMdcSync } from "./rulesWriter.js";
 export { FedLearnWatcherRun, type FedLearnWatcherOptions } from "./watcher.js";
 export { processTurnsIntoPairs, turnFingerprint, pairHash, type PendingTurn } from "./pairing.js";
 export { main, runInspect, runStyle, runWatchCli } from "./cli.js";

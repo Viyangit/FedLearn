@@ -12,7 +12,7 @@ process.env.FEDLEARN_STYLE_STORE = styleStore;
 process.env.FEDLEARN_LOCAL_STORE = path.join(tmpDir, "store.json");
 
 const { writeFedlearnGeneratedMdcSync } = await import("../dist/rulesWriter.js");
-const { learnStyleFromMessages, renderStyleGuide } = await import("fedlearn-core");
+const { approveStyleWords, learnStyleFromMessages, renderStyleGuide, setStyleEnabled } = await import("fedlearn-core");
 
 const watcherBin = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "bin", "fedlearn-watcher.mjs");
 
@@ -41,17 +41,22 @@ test("rules file gets a 'The user's wording' section from the local profile", as
   const before = path.join(workspace, ".cursor", "rules", "fedlearn.generated.mdc");
 
   writeFedlearnGeneratedMdcSync(workspace, fakeAdapter, ["hi"], "");
-  assert.match(fs.readFileSync(before, "utf8"), /Not enough messages yet to learn the user's wording/);
+  assert.match(fs.readFileSync(before, "utf8"), /Wording sharing is off/);
 
-  const profile = await learnStyleFromMessages("wording-user", MESSAGES);
+  await setStyleEnabled("wording-user", true);
+  await learnStyleFromMessages("wording-user", MESSAGES);
+  await approveStyleWords("wording-user", ["push"]);
+  const profile = await learnStyleFromMessages("wording-user", []);
   writeFedlearnGeneratedMdcSync(workspace, fakeAdapter, MESSAGES, renderStyleGuide(profile));
   const mdc = fs.readFileSync(before, "utf8");
   assert.match(mdc, /^---\n/);
   assert.match(mdc, /alwaysApply: true/);
   assert.match(mdc, /## The user's wording/);
-  assert.match(mdc, /"could we just"/);
+  assert.match(mdc, /push/);
+  assert.doesNotMatch(mdc, /could we just/);
   assert.match(mdc, /uses "\?\?" for questions/);
   assert.match(mdc, /do not copy typos/);
+  assert.match(mdc, /included in the prompt sent to the assistant's model/);
 });
 
 test("ensureGitignore adds the profile and generated rule without duplicating entries", async () => {
@@ -67,19 +72,49 @@ test("ensureGitignore adds the profile and generated rule without duplicating en
   }
 });
 
-test("`fedlearn-watcher style` shows, `--json` summarises and `style reset` deletes the profile", () => {
-  const env = { ...process.env, FEDLEARN_USER_ID: "wording-user", FEDLEARN_STYLE_STORE: styleStore };
-  const shown = execFileSync(process.execPath, [watcherBin, "style"], { env, encoding: "utf-8" });
-  assert.match(shown, /userId: wording-user/);
+test("`fedlearn-watcher style` previews locally and `style reset` clears the profile and the rules file", async () => {
+  await setStyleEnabled("reset-user", true);
+  await learnStyleFromMessages("reset-user", MESSAGES);
+  await approveStyleWords("reset-user", ["push"]);
+  const workspace = fs.mkdtempSync(path.join(tmpDir, "reset-"));
+  const rules = path.join(workspace, ".cursor", "rules", "fedlearn.generated.mdc");
+  fs.mkdirSync(path.dirname(rules), { recursive: true });
+  fs.writeFileSync(
+    rules,
+    "## The user's wording\n\nold shared text with could we just\n\n## FedLearn local metrics\n\n- keep me\n"
+  );
+  const env = {
+    ...process.env,
+    FEDLEARN_USER_ID: "reset-user",
+    FEDLEARN_STYLE_STORE: styleStore
+  };
+  const shown = execFileSync(process.execPath, [watcherBin, "style", "--workspace-root", workspace], {
+    env,
+    encoding: "utf-8"
+  });
+  assert.match(shown, /userId: reset-user/);
+  assert.match(shown, /Kept locally, not shared/);
   assert.match(shown, /"could we just"/);
 
-  const json = JSON.parse(execFileSync(process.execPath, [watcherBin, "style", "--json"], { env, encoding: "utf-8" }));
-  assert.equal(json.userId, "wording-user");
+  const json = JSON.parse(
+    execFileSync(process.execPath, [watcherBin, "style", "--json"], { env, encoding: "utf-8" })
+  );
+  assert.equal(json.userId, "reset-user");
   assert.equal(json.store, styleStore);
-  assert.ok(json.topPhrases.includes("could we just"));
+  assert.equal(json.enabled, true);
+  assert.ok(json.approvedWords.includes("push"));
 
-  const reset = execFileSync(process.execPath, [watcherBin, "style", "reset"], { env, encoding: "utf-8" });
+  const reset = execFileSync(
+    process.execPath,
+    [watcherBin, "style", "reset", "--workspace-root", workspace],
+    { env, encoding: "utf-8" }
+  );
   assert.match(reset, /deleted/);
+  assert.match(reset, /Removed the shared wording text/);
+  const cleared = fs.readFileSync(rules, "utf8");
+  assert.doesNotMatch(cleared, /could we just/);
+  assert.match(cleared, /Wording sharing is off/);
+  assert.match(cleared, /keep me/);
   const after = execFileSync(process.execPath, [watcherBin, "style"], { env, encoding: "utf-8" });
-  assert.match(after, /Only 0 message\(s\) observed/);
+  assert.match(after, /messages observed: 0/);
 });

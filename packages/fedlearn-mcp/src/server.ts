@@ -173,6 +173,7 @@ async function getPersonalizationContext(args: PersonalizationContextArgs): Prom
     `tone=${inferred.toneHint}, format=${inferred.formatPreference}, detail=${inferred.detailPreference}, ` +
     `confidence=${confidence}. ${fallbackNote}`;
 
+  // Empty unless the user opted in. The guide itself states that MCP clients include it in the model prompt.
   const guide = renderStyleGuide(await loadStyleProfile(args.userId));
   const text = guide ? `${styleContext}\n\nThe user's wording:\n${guide}` : styleContext;
   return {
@@ -189,8 +190,10 @@ async function getStyleProfile(userId: string): Promise<LearnFromTurnToolRespons
         type: "text",
         text:
           guide ||
-          `No wording profile yet: ${profile.messageCount} message(s) observed, ` +
-            `need ${MIN_MESSAGES_FOR_GUIDE}. Use a neutral style.`
+          (profile.enabled
+            ? `No wording shared yet: ${profile.messageCount} message(s) observed, ` +
+              `need ${MIN_MESSAGES_FOR_GUIDE}. Use a neutral style.`
+            : "Wording sharing is off. The user has not opted in. Use a neutral style.")
       }
     ]
   };

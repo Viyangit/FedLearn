@@ -75,7 +75,10 @@ test("MCP wording profile: learn_from_turn records the user's wording; context a
   const srv = await startMcpServer({ FEDLEARN_USER_ID: "mcp-style-user" });
   try {
     const empty = await srv.callTool("get_style_profile", {});
-    assert.match(empty, /No wording profile yet: 0 message/);
+    assert.match(empty, /Wording sharing is off/);
+    process.env.FEDLEARN_STYLE_STORE = srv.storePath.replace(/\.json$/, ".style.json");
+    const { approveStyleWords, setStyleEnabled } = await import("fedlearn-core");
+    await setStyleEnabled("mcp-style-user", true);
 
     const inputs = [
       "could we just push this to git ??",
@@ -99,16 +102,23 @@ test("MCP wording profile: learn_from_turn records the user's wording; context a
       turnId: "style-0"
     });
 
+    const unapproved = await srv.callTool("get_style_profile", {});
+    assert.match(unapproved, /Learned on this device from 4 of the user's messages/);
+    assert.match(unapproved, /uses "\?\?" for questions/);
+    assert.doesNotMatch(unapproved, /could we just/, "phrases are not shared");
+    assert.doesNotMatch(unapproved, /push/, "unapproved words are not shared");
+    await approveStyleWords("mcp-style-user", ["push"]);
+
     const profile = await srv.callTool("get_style_profile", {});
-    assert.match(profile, /Learned locally from 4 of the user's messages/);
-    assert.match(profile, /"could we just"/);
-    assert.match(profile, /uses "\?\?" for questions/);
+    assert.match(profile, /push/);
+    assert.match(profile, /included in the prompt sent to the assistant's model/);
     assert.doesNotMatch(profile, /sk-abcdef/);
     assert.doesNotMatch(profile, /repository/, "assistant replies are not part of the user's wording");
+    assert.doesNotMatch(profile, /could we just push this/, "example sentences are not shared");
 
     const ctx = await srv.callTool("get_personalization_context", { conversationId: "conv-style" });
     assert.match(ctx, /The user's wording:/);
-    assert.match(ctx, /"could we just"/);
+    assert.match(ctx, /push/);
 
     const styleFile = srv.storePath.replace(/\.json$/, ".style.json");
     const raw = fs.readFileSync(styleFile, "utf-8");

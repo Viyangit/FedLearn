@@ -18,7 +18,8 @@ test("help documents the wording profile commands", () => {
   const out = execFileSync(process.execPath, [bin, "help"], { encoding: "utf-8" });
   assert.match(out, /fedlearn style\s/);
   assert.match(out, /fedlearn style reset/);
-  assert.match(out, /never sent to a federation server/);
+  assert.match(out, /fedlearn style enable/);
+  assert.match(out, /not sent to a FedLearn federation server/);
 });
 
 test("style forwards to the watcher and reads FEDLEARN_STYLE_STORE", () => {
@@ -28,6 +29,7 @@ test("style forwards to the watcher and reads FEDLEARN_STYLE_STORE", () => {
   const json = JSON.parse(out);
   assert.equal(json.userId, "cli-style-user");
   assert.equal(json.messageCount, 0);
+  assert.equal(json.enabled, false);
 });
 
 test("-h matches help", () => {

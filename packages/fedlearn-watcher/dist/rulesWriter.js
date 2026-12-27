@@ -16,7 +16,7 @@ export function writeFedlearnGeneratedMdcSync(workspaceRoot, adapter, recentUser
         : "- (Not enough recent user messages to infer patterns yet.)";
     const wordingBlock = styleGuide.trim().length > 0
         ? styleGuide
-        : "- (Not enough messages yet to learn the user's wording.)";
+        : "- (Wording sharing is off. Opt in with `fedlearn style enable`, then approve words with `fedlearn style approve <word>`.)";
     const body = `# FedLearn — Auto-generated context
 
 > **Source:** Patterns **observed from recent Cursor chat messages** and a local wording profile, not adapter weights.
@@ -44,4 +44,22 @@ alwaysApply: true
 
 `;
     fs.writeFileSync(outPath, header + body, "utf8");
+}
+/**
+ * Remove the shared wording text from an existing generated rule, leaving the rest of the file.
+ * Used by `style reset` and `style disable` so a deleted or opted-out profile is not left behind
+ * in the file Cursor reads.
+ */
+export function clearSharedWordingSync(workspaceRoot) {
+    const outPath = path.join(workspaceRoot, ".cursor", "rules", "fedlearn.generated.mdc");
+    if (!fs.existsSync(outPath))
+        return false;
+    const current = fs.readFileSync(outPath, "utf8");
+    const start = current.indexOf("## The user's wording");
+    const end = current.indexOf("## FedLearn local metrics");
+    if (start < 0 || end < 0 || end <= start)
+        return false;
+    const replacement = "## The user's wording\n\n- (Wording sharing is off.)\n\n";
+    fs.writeFileSync(outPath, current.slice(0, start) + replacement + current.slice(end), "utf8");
+    return true;
 }

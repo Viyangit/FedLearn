@@ -1,12 +1,17 @@
 /**
- * Local wording profile: the user's frequent words, repeated phrases, openers, punctuation habits
- * and a few redacted example sentences, so an assistant can mirror how the user writes.
+ * Local wording profile: punctuation habits and a word list the user has explicitly approved,
+ * so an assistant can mirror how they write.
  *
- * Unlike the DP LoRA path this stores real (redacted) words in plain text. It is kept on the
- * device only and is never part of any federation payload.
+ * Collection and sharing are both off until the user opts in. Even then, the text written into
+ * Cursor rules or returned by MCP is included in the prompt the assistant's model receives, so
+ * it does leave the machine at that point. It is never part of a FedLearn federation payload.
+ *
+ * Words, phrases and example sentences can leak secrets that redaction missed, so the shared
+ * guide contains only aggregate habits plus words the user approved. Unapproved words, phrases
+ * and examples stay in the local store for preview.
  */
 
-export const STYLE_PROFILE_VERSION = 1;
+export const STYLE_PROFILE_VERSION = 2;
 /** Per-message exponential decay; old habits fade with a half-life of ~34 messages. */
 export const STYLE_DECAY = 0.98;
 export const MIN_MESSAGES_FOR_GUIDE = 3;
@@ -49,6 +54,10 @@ const HABIT_KEYS: HabitKey[] = [
 export interface StyleProfile {
   version: number;
   userId: string;
+  /** Opt-in. When false, messages are not observed and nothing is shared. */
+  enabled: boolean;
+  /** Words the user approved for sharing. Everything else stays local. */
+  approvedWords: string[];
   /** Raw number of messages observed. */
   messageCount: number;
   /** Decayed message weight (denominator for habit ratios). */
@@ -92,6 +101,8 @@ export function emptyStyleProfile(userId: string): StyleProfile {
   return {
     version: STYLE_PROFILE_VERSION,
     userId,
+    enabled: false,
+    approvedWords: [],
     messageCount: 0,
     weight: 0,
     updatedAt: 0,
@@ -134,7 +145,10 @@ export function redactForStyle(text: string): string {
 }
 
 function tokenize(text: string): string[] {
-  return (text.toLowerCase().match(/[\p{L}\p{N}]+(?:'[\p{L}]+)?/gu) ?? []).map((t) => t.replace(/'/g, ""));
+  // \p{M} keeps combining marks (Tamil vowel signs, Devanagari matras, virama) inside the word.
+  return (text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+(?:'[\p{L}\p{M}]+)?/gu) ?? []).map((t) =>
+    t.replace(/'/g, "")
+  );
 }
 
 function isContentWord(t: string): boolean {
@@ -145,7 +159,7 @@ function splitSentences(text: string): string[] {
   return text
     .split(/(?<=[.!?\u2026])\s+|\n+/u)
     .map((s) => s.trim())
-    .filter((s) => /[\p{L}\p{N}]/u.test(s));
+    .filter((s) => /[\p{L}\p{M}\p{N}]/u.test(s));
 }
 
 function bump(map: Record<string, number>, key: string, by = 1): void {
@@ -175,7 +189,7 @@ function detectHabits(raw: string): HabitKey[] {
   if (/!/.test(text)) found.push("exclamation");
   if (/!{2,}/.test(text)) found.push("multiExclamation");
   if (/\.{3,}|\u2026/.test(text)) found.push("ellipsis");
-  if (/[\p{L}\p{N}]/u.test(last)) found.push("noFinalPunctuation");
+  if (/[\p{L}\p{M}\p{N}]/u.test(last)) found.push("noFinalPunctuation");
   const firstLetter = text.match(/\p{L}/u)?.[0];
   if (firstLetter && firstLetter === firstLetter.toLowerCase() && firstLetter !== firstLetter.toUpperCase()) {
     found.push("lowercaseStart");
@@ -239,6 +253,7 @@ export function observeMessage(profile: StyleProfile, message: string, now = Dat
   profile.wordSum += wordCount;
   profile.sentenceSum += Math.max(1, sentences.length);
 
+  // Examples are kept only for local preview. They are never written into the shared guide.
   for (const sentence of sentences) {
     const n = tokenize(sentence).length;
     if (sentence.includes(REDACTED) || n < 4 || n > 25 || sentence.length > 200) continue;
@@ -317,33 +332,60 @@ export function summarizeStyle(profile: StyleProfile): StyleSummary {
   };
 }
 
+/** Words approved by the user that are still frequent enough to mention. */
+export function sharedWords(profile: StyleProfile): string[] {
+  return profile.approvedWords
+    .filter((w) => (profile.words[w] ?? 0) > 0)
+    .sort((a, b) => (profile.words[b] ?? 0) - (profile.words[a] ?? 0) || a.localeCompare(b));
+}
+
 /**
- * Markdown guide for an assistant's instructions. Returns "" until `MIN_MESSAGES_FOR_GUIDE`
- * messages have been observed.
+ * Exact text that would be written into Cursor rules or returned by MCP.
+ * Empty unless sharing is opted in and at least `MIN_MESSAGES_FOR_GUIDE` messages were observed.
+ * Contains aggregate habits and approved words only: no phrases, openers, or example sentences.
  */
 export function renderStyleGuide(profile: StyleProfile): string {
-  if (profile.messageCount < MIN_MESSAGES_FOR_GUIDE) {
+  if (!profile.enabled || profile.messageCount < MIN_MESSAGES_FOR_GUIDE) {
     return "";
   }
   const s = summarizeStyle(profile);
+  const words = sharedWords(profile);
   const lines: string[] = [];
   lines.push(
-    `Learned locally from ${s.messageCount} of the user's messages (redacted, never uploaded).`,
+    `Learned on this device from ${s.messageCount} of the user's messages.`,
+    "This text is stored locally and is not sent to a FedLearn federation server.",
+    "When Cursor applies the generated rule, or an MCP client calls a FedLearn tool, this text is included in the prompt sent to the assistant's model.",
     `- Typical message: ~${Math.round(s.avgWordsPerMessage)} words, ~${Math.round(s.avgWordsPerSentence)} words per sentence.`
   );
   if (s.habits.length > 0) lines.push(`- Habits: ${s.habits.join("; ")}.`);
-  if (s.topWords.length > 0) lines.push(`- Words they use often: ${s.topWords.join(", ")}`);
-  if (s.topPhrases.length > 0) lines.push(`- Phrases they repeat: ${s.topPhrases.map((p) => `"${p}"`).join(", ")}`);
-  if (s.openers.length > 0) lines.push(`- How they open messages: ${s.openers.map((p) => `"${p}"`).join(", ")}`);
-  if (s.examples.length > 0) {
-    lines.push("- Example sentences in their voice:");
-    for (const e of s.examples) lines.push(`  > ${e}`);
-  }
+  if (words.length > 0) lines.push(`- Words the user approved for mirroring: ${words.join(", ")}`);
   lines.push(
     "",
-    "Mirror this vocabulary, phrasing, length and punctuation in prose replies where it reads naturally.",
+    "Mirror the approved words, length and punctuation in prose replies where it reads naturally.",
     "Keep code, commands, identifiers and facts correct; do not copy typos into them."
   );
+  return lines.join("\n");
+}
+
+/** Local preview of everything collected, including text that is not shared. */
+export function renderStylePreview(profile: StyleProfile): string {
+  const s = summarizeStyle(profile);
+  const lines = [
+    `enabled: ${profile.enabled ? "yes" : "no (nothing is collected or shared until you opt in)"}`,
+    `messages observed: ${s.messageCount}`,
+    "",
+    "Would be shared (habits and approved words only):",
+    renderStyleGuide({ ...profile, enabled: true }) ||
+      `(nothing yet; sharing needs opt-in and at least ${MIN_MESSAGES_FOR_GUIDE} messages)`,
+    "",
+    "Kept locally, not shared:",
+    `- candidate words: ${s.topWords.join(", ") || "(none yet)"}`,
+    `- phrases: ${s.topPhrases.map((p) => `"${p}"`).join(", ") || "(none yet)"}`,
+    `- openers: ${s.openers.map((p) => `"${p}"`).join(", ") || "(none yet)"}`,
+    `- example sentences: ${s.examples.length === 0 ? "(none)" : ""}`
+  ];
+  for (const e of s.examples) lines.push(`  > ${e}`);
+  lines.push(`- approved words: ${profile.approvedWords.join(", ") || "(none)"}`);
   return lines.join("\n");
 }
 
@@ -375,22 +417,118 @@ export async function styleStorePath(): Promise<string | null> {
   return pathMod.join(proc.cwd?.() ?? ".", DEFAULT_STYLE_FILE);
 }
 
+/** Thrown when the style store exists but is not valid JSON. The file is left untouched. */
+export class StyleStoreCorruptError extends Error {
+  constructor(public readonly file: string) {
+    super(
+      `style store ${file} is not valid JSON; refusing to overwrite it. ` +
+        `Move or repair the file, then retry.`
+    );
+    this.name = "StyleStoreCorruptError";
+  }
+}
+
 async function readAll(file: string): Promise<Record<string, StyleProfile>> {
   // @ts-ignore dynamic import only resolved at node runtime
   const fs = await import("node:fs/promises");
+  let raw: string;
   try {
-    return JSON.parse(await fs.readFile(file, "utf-8")) as Record<string, StyleProfile>;
-  } catch {
-    return {};
+    raw = await fs.readFile(file, "utf-8");
+  } catch (err) {
+    if ((err as { code?: string }).code === "ENOENT") return {};
+    throw err;
   }
+  if (raw.trim() === "") return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new StyleStoreCorruptError(file);
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new StyleStoreCorruptError(file);
+  }
+  return parsed as Record<string, StyleProfile>;
 }
 
 async function writeAll(file: string, all: Record<string, StyleProfile>): Promise<void> {
   // @ts-ignore dynamic import only resolved at node runtime
   const fs = await import("node:fs/promises");
-  const tmp = `${file}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`;
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   await fs.writeFile(tmp, JSON.stringify(all), "utf-8");
-  await fs.rename(tmp, file);
+  // Windows can return EPERM if another process still has the destination open.
+  let last: unknown;
+  for (let i = 0; i < 8; i += 1) {
+    try {
+      await fs.rename(tmp, file);
+      return;
+    } catch (err) {
+      last = err;
+      const code = (err as { code?: string }).code;
+      if (code !== "EPERM" && code !== "EACCES" && code !== "EBUSY") break;
+      await new Promise((r) => setTimeout(r, 15 * (i + 1)));
+    }
+  }
+  try {
+    await fs.unlink(tmp);
+  } catch {
+    // best effort
+  }
+  throw last;
+}
+
+const storeChains = new Map<string, Promise<unknown>>();
+
+/** Serialize read-modify-write on one store, in this process and across processes. */
+async function withStoreLock<T>(file: string, fn: () => Promise<T>): Promise<T> {
+  const prev = storeChains.get(file) ?? Promise.resolve();
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  storeChains.set(
+    file,
+    prev.then(
+      () => gate,
+      () => gate
+    )
+  );
+  await prev.catch(() => {});
+  // @ts-ignore dynamic import only resolved at node runtime
+  const fs = await import("node:fs/promises");
+  const lockPath = `${file}.lock`;
+  const started = Date.now();
+  let handle: { close: () => Promise<void> } | null = null;
+  try {
+    while (!handle) {
+      try {
+        handle = await fs.open(lockPath, "wx");
+      } catch (err) {
+        if ((err as { code?: string }).code !== "EEXIST") throw err;
+        try {
+          const st = await fs.stat(lockPath);
+          if (Date.now() - st.mtimeMs > 15_000) await fs.unlink(lockPath);
+        } catch {
+          // lock disappeared; retry
+        }
+        if (Date.now() - started > 10_000) {
+          throw new Error(`timed out waiting for style store lock ${lockPath}`);
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+    }
+    return await fn();
+  } finally {
+    if (handle) {
+      await handle.close();
+      try {
+        await fs.unlink(lockPath);
+      } catch {
+        // already gone
+      }
+    }
+    release();
+  }
 }
 
 function browserStorage(): Storage | null {
@@ -400,23 +538,36 @@ function browserStorage(): Storage | null {
 
 function normalize(userId: string, p: Partial<StyleProfile> | undefined): StyleProfile {
   const base = emptyStyleProfile(userId);
-  if (!p || p.version !== STYLE_PROFILE_VERSION) return base;
-  return { ...base, ...p, habits: { ...base.habits, ...(p.habits ?? {}) }, userId };
+  // v1 profiles predate opt-in; keep their counts but require a fresh opt-in before sharing.
+  if (!p || (p.version !== STYLE_PROFILE_VERSION && p.version !== 1)) return base;
+  return {
+    ...base,
+    ...p,
+    version: STYLE_PROFILE_VERSION,
+    enabled: p.version === STYLE_PROFILE_VERSION ? p.enabled === true : false,
+    approvedWords: Array.isArray(p.approvedWords) ? p.approvedWords : [],
+    habits: { ...base.habits, ...(p.habits ?? {}) },
+    userId
+  };
 }
 
-/** Always re-reads storage so the watcher, MCP server and CLI can share one profile. */
-export async function loadStyleProfile(userId: string): Promise<StyleProfile> {
+async function readProfile(userId: string): Promise<StyleProfile> {
   const file = await styleStorePath();
   if (file) return normalize(userId, (await readAll(file))[userId]);
   const ls = browserStorage();
   if (ls) {
     const raw = ls.getItem(LOCAL_STORAGE_PREFIX + userId);
-    return normalize(userId, raw ? (JSON.parse(raw) as StyleProfile) : undefined);
+    if (!raw) return emptyStyleProfile(userId);
+    try {
+      return normalize(userId, JSON.parse(raw) as StyleProfile);
+    } catch {
+      throw new StyleStoreCorruptError(LOCAL_STORAGE_PREFIX + userId);
+    }
   }
   return normalize(userId, memoryStore.get(userId));
 }
 
-export async function saveStyleProfile(profile: StyleProfile): Promise<void> {
+async function writeProfile(profile: StyleProfile): Promise<void> {
   const file = await styleStorePath();
   if (file) {
     const all = await readAll(file);
@@ -432,22 +583,89 @@ export async function saveStyleProfile(profile: StyleProfile): Promise<void> {
   memoryStore.set(profile.userId, structuredClone(profile));
 }
 
-/** Observe user messages (never assistant replies) and persist. */
+async function mutateProfile(userId: string, fn: (profile: StyleProfile) => void): Promise<StyleProfile> {
+  const file = await styleStorePath();
+  const run = async () => {
+    const profile = await readProfile(userId);
+    fn(profile);
+    await writeProfile(profile);
+    return profile;
+  };
+  return file ? withStoreLock(file, run) : run();
+}
+
+/** Always re-reads storage so the watcher, MCP server and CLI can share one profile. */
+export async function loadStyleProfile(userId: string): Promise<StyleProfile> {
+  const file = await styleStorePath();
+  return file ? withStoreLock(file, () => readProfile(userId)) : readProfile(userId);
+}
+
+export async function saveStyleProfile(profile: StyleProfile): Promise<void> {
+  const file = await styleStorePath();
+  const run = () => writeProfile(profile);
+  if (file) await withStoreLock(file, run);
+  else await run();
+}
+
+/** Opt in or out. Opting out stops collection and sharing but keeps the local profile. */
+export async function setStyleEnabled(userId: string, enabled: boolean): Promise<StyleProfile> {
+  return mutateProfile(userId, (p) => {
+    p.enabled = enabled;
+  });
+}
+
+/**
+ * Approve words for sharing. Only single tokens already observed in the local profile are accepted,
+ * so the approval list cannot inject arbitrary text into the assistant's prompt.
+ */
+export async function approveStyleWords(userId: string, words: string[]): Promise<StyleProfile> {
+  return mutateProfile(userId, (p) => {
+    const next = new Set(p.approvedWords);
+    for (const raw of words) {
+      const tokens = tokenize(raw);
+      if (tokens.length !== 1 || tokens[0] !== raw.trim().toLowerCase()) {
+        throw new Error(`approve one observed word at a time; rejected: ${raw}`);
+      }
+      const word = tokens[0]!;
+      if (!(word in p.words)) {
+        throw new Error(`"${word}" has not been observed in the local profile`);
+      }
+      next.add(word);
+    }
+    p.approvedWords = [...next].sort();
+  });
+}
+
+export async function unapproveStyleWords(userId: string, words: string[]): Promise<StyleProfile> {
+  const drop = new Set(words.map((w) => w.trim().toLowerCase()));
+  return mutateProfile(userId, (p) => {
+    p.approvedWords = p.approvedWords.filter((w) => !drop.has(w));
+  });
+}
+
+/**
+ * Observe user messages (never assistant replies) and persist.
+ * No-op while the profile is not opted in.
+ */
 export async function learnStyleFromMessages(userId: string, messages: string[]): Promise<StyleProfile> {
-  const profile = await loadStyleProfile(userId);
-  for (const m of messages) observeMessage(profile, m);
-  await saveStyleProfile(profile);
-  return profile;
+  return mutateProfile(userId, (p) => {
+    if (!p.enabled) return;
+    for (const m of messages) observeMessage(p, m);
+  });
 }
 
 export async function resetStyleProfile(userId: string): Promise<void> {
   const file = await styleStorePath();
-  if (file) {
-    const all = await readAll(file);
-    delete all[userId];
-    await writeAll(file, all);
-    return;
-  }
-  browserStorage()?.removeItem(LOCAL_STORAGE_PREFIX + userId);
-  memoryStore.delete(userId);
+  const run = async () => {
+    if (file) {
+      const all = await readAll(file);
+      delete all[userId];
+      await writeAll(file, all);
+      return;
+    }
+    browserStorage()?.removeItem(LOCAL_STORAGE_PREFIX + userId);
+    memoryStore.delete(userId);
+  };
+  if (file) await withStoreLock(file, run);
+  else await run();
 }

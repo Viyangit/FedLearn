@@ -9,7 +9,7 @@ export { DEFAULT_LEARNING_RATE, LocalAdapter, LocalSession, TrainingDivergedErro
 export { verifyLocalDataFlow } from "./local_adapter.js";
 export type { ApplyResult, BudgetSpendResult, LocalAdapterOptions, MemorySummary, SessionDelta, SessionInteraction, TrainingExample } from "./local_adapter.js";
 export { DEFAULT_EMBED_DIM, embedText, extractFeatures } from "./vectorizer.js";
-export { MIN_MESSAGES_FOR_GUIDE, emptyStyleProfile, learnStyleFromMessages, loadStyleProfile, observeMessage, redactForStyle, renderStyleGuide, resetStyleProfile, saveStyleProfile, styleStorePath, summarizeStyle } from "./style_profile.js";
+export { MIN_MESSAGES_FOR_GUIDE, StyleStoreCorruptError, approveStyleWords, emptyStyleProfile, learnStyleFromMessages, loadStyleProfile, observeMessage, redactForStyle, renderStyleGuide, renderStylePreview, resetStyleProfile, saveStyleProfile, setStyleEnabled, sharedWords, styleStorePath, summarizeStyle, unapproveStyleWords } from "./style_profile.js";
 export type { StyleProfile, StyleSummary } from "./style_profile.js";
 export { applyGaussianDp, clipL2, fillStandardNormal, l2Norm } from "./dp.js";
 export type { DpConfig, DpResult } from "./dp.js";

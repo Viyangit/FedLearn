@@ -1,6 +1,7 @@
 import path from "node:path";
-import { MIN_MESSAGES_FOR_GUIDE, loadStyleProfile, renderStyleGuide, resetStyleProfile, styleStorePath, summarizeStyle } from "fedlearn-core";
+import { approveStyleWords, loadStyleProfile, renderStylePreview, resetStyleProfile, setStyleEnabled, styleStorePath, summarizeStyle, unapproveStyleWords } from "fedlearn-core";
 import { ensureGitignore } from "./gitignore.js";
+import { clearSharedWordingSync } from "./rulesWriter.js";
 import { findCursorStateDbPath } from "./findCursorStore.js";
 import { CursorReader } from "./cursorReader.js";
 import { FedLearnWatcherRun } from "./watcher.js";
@@ -12,15 +13,30 @@ function parseArgs(argv) {
     let pollMs = 1500;
     let dumpSample = false;
     let json = false;
-    let reset = false;
+    let styleAction = "show";
+    const styleWords = [];
     let i = 0;
     if (argv[0] === "inspect" || argv[0] === "run" || argv[0] === "style") {
         cmd = argv[0];
         i = 1;
     }
-    if (cmd === "style" && argv[i] === "reset") {
-        reset = true;
-        i += 1;
+    if (cmd === "style" && argv[i] && !argv[i].startsWith("-")) {
+        const action = argv[i];
+        if (action === "preview" ||
+            action === "enable" ||
+            action === "disable" ||
+            action === "reset" ||
+            action === "approve" ||
+            action === "unapprove") {
+            styleAction = action;
+            i += 1;
+            if (action === "approve" || action === "unapprove") {
+                while (i < argv.length && !argv[i].startsWith("-")) {
+                    styleWords.push(argv[i]);
+                    i += 1;
+                }
+            }
+        }
     }
     for (; i < argv.length; i += 1) {
         const t = argv[i];
@@ -43,27 +59,52 @@ function parseArgs(argv) {
             json = true;
         }
     }
-    return { cmd, workspaceRoot, userId, pollMs, dumpSample, json, reset };
+    return { cmd, workspaceRoot, userId, pollMs, dumpSample, json, styleAction, styleWords };
 }
-/** Show (or reset) the local wording profile used for the rules file and MCP context. */
+/** Show, preview, opt in/out, approve words, or reset the local wording profile. */
 export async function runStyle(args) {
     const where = await styleStorePath();
-    if (args.reset) {
+    if (args.action === "reset") {
         await resetStyleProfile(args.userId);
+        const cleared = clearSharedWordingSync(args.workspaceRoot);
         console.log(`Wording profile for ${args.userId} deleted (${where ?? "in-memory"}).`);
+        if (cleared)
+            console.log("Removed the shared wording text from .cursor/rules/fedlearn.generated.mdc.");
+        return;
+    }
+    if (args.action === "enable" || args.action === "disable") {
+        const profile = await setStyleEnabled(args.userId, args.action === "enable");
+        if (!profile.enabled)
+            clearSharedWordingSync(args.workspaceRoot);
+        console.log(profile.enabled
+            ? "Wording collection is on. Preview with `fedlearn style preview`, then approve words before they are shared."
+            : "Wording collection and sharing are off. The local profile was kept; run `fedlearn style reset` to delete it.");
+        return;
+    }
+    if (args.action === "approve" || args.action === "unapprove") {
+        if (args.words.length === 0)
+            throw new Error(`${args.action} needs at least one word`);
+        const profile = args.action === "approve"
+            ? await approveStyleWords(args.userId, args.words)
+            : await unapproveStyleWords(args.userId, args.words);
+        console.log(`Approved words: ${profile.approvedWords.join(", ") || "(none)"}`);
         return;
     }
     const profile = await loadStyleProfile(args.userId);
     if (args.json) {
-        console.log(JSON.stringify({ userId: args.userId, store: where, ...summarizeStyle(profile) }, null, 2));
+        console.log(JSON.stringify({
+            userId: args.userId,
+            store: where,
+            enabled: profile.enabled,
+            approvedWords: profile.approvedWords,
+            ...summarizeStyle(profile)
+        }, null, 2));
         return;
     }
     console.log(`userId: ${args.userId}`);
     console.log(`store: ${where ?? "(in-memory)"}`);
     console.log("");
-    const guide = renderStyleGuide(profile);
-    console.log(guide ||
-        `Only ${profile.messageCount} message(s) observed; the wording guide appears after ${MIN_MESSAGES_FOR_GUIDE}.`);
+    console.log(renderStylePreview(profile));
 }
 export function runInspect(workspaceRoot, dumpSample = false) {
     const globalPath = findCursorStateDbPath();
@@ -121,9 +162,9 @@ export function runWatchCli(args) {
     process.on("SIGTERM", stop);
 }
 export function main(argv) {
-    const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, reset } = parseArgs(argv);
+    const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, styleAction, styleWords } = parseArgs(argv);
     if (cmd === "style") {
-        runStyle({ userId, json, reset }).catch((e) => {
+        runStyle({ userId, workspaceRoot, json, action: styleAction, words: styleWords }).catch((e) => {
             console.error("[fedlearn-watcher] style:", e instanceof Error ? e.message : e);
             process.exitCode = 1;
         });
