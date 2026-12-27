@@ -7,7 +7,8 @@ import { extractStyleHints } from "./styleHints.js";
 export function writeFedlearnGeneratedMdcSync(
   workspaceRoot: string,
   adapter: LocalAdapter,
-  recentUserMessages: string[]
+  recentUserMessages: string[],
+  styleGuide = ""
 ): void {
   const rulesDir = path.join(workspaceRoot, ".cursor", "rules");
   fs.mkdirSync(rulesDir, { recursive: true });
@@ -25,13 +26,22 @@ export function writeFedlearnGeneratedMdcSync(
       ? hints.map((h) => `- ${h}`).join("\n")
       : "- (Not enough recent user messages to infer patterns yet.)";
 
+  const wordingBlock =
+    styleGuide.trim().length > 0
+      ? styleGuide
+      : "- (Not enough messages yet to learn the user's wording.)";
+
   const body = `# FedLearn — Auto-generated context
 
-> **Source:** Patterns **observed from recent Cursor chat messages**, not adapter weights (weights-driven prose requires the Rust/WASM bridge).
+> **Source:** Patterns **observed from recent Cursor chat messages** and a local wording profile, not adapter weights.
 
 ## Conversation pattern hints
 
 ${hintsBlock}
+
+## The user's wording
+
+${wordingBlock}
 
 ## FedLearn local metrics (sessions / budget bookkeeping)
 

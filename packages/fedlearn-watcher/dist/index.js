@@ -9,4 +9,4 @@ export { loadWatcherState, saveWatcherState, watcherStatePath } from "./stateFil
 export { writeFedlearnGeneratedMdcSync } from "./rulesWriter.js";
 export { FedLearnWatcherRun } from "./watcher.js";
 export { processTurnsIntoPairs, turnFingerprint, pairHash } from "./pairing.js";
-export { main, runInspect, runWatchCli } from "./cli.js";
+export { main, runInspect, runStyle, runWatchCli } from "./cli.js";

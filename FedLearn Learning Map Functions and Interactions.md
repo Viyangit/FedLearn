@@ -445,3 +445,16 @@ At each sector closeout:
   - `crates/fedlearn-server/tests/e2e_http_round.rs`
   - CI `node-e2e` job builds the native adapter + server on Linux and runs Rust, Node, MCP and end-to-end tests.
 - Known limits: see `docs/plaintext-dp-federation.md` ("Known limits").
+
+## Current Implemented Snapshot (Local Wording Profile)
+- Why: nothing reads the trained LoRA weights when generating replies, so personalization is delivered as text the assistant can follow.
+- New module `packages/fedlearn-js/src/style_profile.ts`:
+  - `redactForStyle(text)` removes code, URLs, emails, file paths, API keys/tokens, hex blobs and 4+ digit runs before anything is counted.
+  - `observeMessage(profile, text)` updates decayed counts (0.98 per message) of content words, 2-4 word phrases, openers and punctuation habits (lowercase, "??", "!!", "...", emoji, missing final full stop, " ,"), plus up to 5 short redacted example sentences.
+  - `renderStyleGuide(profile)` produces the "user's wording" instructions (after 3 messages); `summarizeStyle(profile)` returns the structured summary.
+  - Storage: `FEDLEARN_STYLE_STORE`, else `<FEDLEARN_LOCAL_STORE>.style.json`, else `./.fedlearn-style-profiles.json`; `localStorage` in browsers. Only user messages are observed; the profile is never part of a federation payload.
+- Consumers:
+  - Watcher: learns from each new Cursor user message and writes a "The user's wording" section into `.cursor/rules/fedlearn.generated.mdc`; `ensureGitignore` now also ignores the profile file and the generated rule.
+  - MCP: `learn_from_turn` records the user's input; `get_personalization_context` appends the wording guide; new `get_style_profile` tool.
+  - CLI: `fedlearn style`, `fedlearn style --json`, `fedlearn style reset`.
+- Validation: `packages/fedlearn-js/test/style-profile.test.mjs`, `packages/fedlearn-mcp/test/mcp.test.mjs`, `packages/fedlearn-watcher/test/wording.test.mjs`, `packages/fedlearn-cli/test/cli.test.mjs`.

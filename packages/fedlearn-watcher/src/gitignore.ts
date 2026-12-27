@@ -1,25 +1,34 @@
 import * as fs from "node:fs";
 import * as path from "node:path";
 
+/** Local-only FedLearn files; the wording profile and generated rule contain the user's own words. */
+export const FEDLEARN_GITIGNORE_ENTRIES = [
+  ".fedlearn/",
+  ".fedlearn-style-profiles.json",
+  ".cursor/rules/fedlearn.generated.mdc"
+];
+
 /**
- * Append `.fedlearn/` to workspace .gitignore if missing (never rewrite whole file).
+ * Append any missing FedLearn entries to the workspace .gitignore (never rewrite the whole file).
  */
 export function ensureGitignore(workspaceRoot: string): void {
   const gitignorePath = path.join(workspaceRoot, ".gitignore");
-  const fedlearnEntry = ".fedlearn/";
 
   if (!fs.existsSync(gitignorePath)) {
     return;
   }
 
-  const contents = fs.readFileSync(gitignorePath, "utf8");
-  if (contents.includes(fedlearnEntry)) {
+  const lines = new Set(
+    fs
+      .readFileSync(gitignorePath, "utf8")
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+  );
+  const missing = FEDLEARN_GITIGNORE_ENTRIES.filter((e) => !lines.has(e));
+  if (missing.length === 0) {
     return;
   }
 
-  fs.appendFileSync(
-    gitignorePath,
-    `\n# FedLearn watcher state (local only)\n${fedlearnEntry}\n`
-  );
-  console.log("[FedLearn] Added .fedlearn/ to .gitignore");
+  fs.appendFileSync(gitignorePath, `\n# FedLearn local state (never commit)\n${missing.join("\n")}\n`);
+  console.log(`[FedLearn] Added ${missing.join(", ")} to .gitignore`);
 }

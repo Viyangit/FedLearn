@@ -6,6 +6,7 @@ export { validateNoForbiddenFields } from "./browser/adapter_store.js";
 export { DEFAULT_LEARNING_RATE, LocalAdapter, LocalSession, TrainingDivergedError } from "./local_adapter.js";
 export { verifyLocalDataFlow } from "./local_adapter.js";
 export { DEFAULT_EMBED_DIM, embedText, extractFeatures } from "./vectorizer.js";
+export { MIN_MESSAGES_FOR_GUIDE, emptyStyleProfile, learnStyleFromMessages, loadStyleProfile, observeMessage, redactForStyle, renderStyleGuide, resetStyleProfile, saveStyleProfile, styleStorePath, summarizeStyle } from "./style_profile.js";
 export { applyGaussianDp, clipL2, fillStandardNormal, l2Norm } from "./dp.js";
 export { BudgetExhaustedError, BudgetTamperedError, DEFAULT_DELTA, DEFAULT_RENYI_ORDERS, DEFAULT_TOTAL_EPSILON, budgetSigningBytes, computeRenyiEpsilon, freshBudget, previewRenyiSpend, renyiGaussianIncrement, signBudget, verifyBudget } from "./privacy_budget.js";
 export { FederationHttpError, PlaintextDpFederationClient, prepareChatUpdate } from "./federation_client.js";

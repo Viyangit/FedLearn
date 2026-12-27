@@ -1,27 +1,45 @@
 import path from "node:path";
+import {
+  MIN_MESSAGES_FOR_GUIDE,
+  loadStyleProfile,
+  renderStyleGuide,
+  resetStyleProfile,
+  styleStorePath,
+  summarizeStyle
+} from "fedlearn-core";
 import { ensureGitignore } from "./gitignore.js";
 import { findCursorStateDbPath } from "./findCursorStore.js";
 import { CursorReader } from "./cursorReader.js";
 import { FedLearnWatcherRun } from "./watcher.js";
 import { findWorkspaceStateDbForFolder } from "./workspaceResolve.js";
 
+type Command = "inspect" | "run" | "style";
+
 function parseArgs(argv: string[]): {
-  cmd: "inspect" | "run";
+  cmd: Command;
   workspaceRoot: string;
   userId: string;
   pollMs: number;
   dumpSample: boolean;
+  json: boolean;
+  reset: boolean;
 } {
-  let cmd: "inspect" | "run" = "run";
+  let cmd: Command = "run";
   let workspaceRoot = process.cwd();
   let userId = process.env.FEDLEARN_USER_ID ?? "fedlearn-watcher-user";
   let pollMs = 1500;
   let dumpSample = false;
+  let json = false;
+  let reset = false;
 
   let i = 0;
-  if (argv[0] === "inspect" || argv[0] === "run") {
+  if (argv[0] === "inspect" || argv[0] === "run" || argv[0] === "style") {
     cmd = argv[0];
     i = 1;
+  }
+  if (cmd === "style" && argv[i] === "reset") {
+    reset = true;
+    i += 1;
   }
 
   for (; i < argv.length; i += 1) {
@@ -37,10 +55,35 @@ function parseArgs(argv: string[]): {
       i += 1;
     } else if (t === "--dump-sample") {
       dumpSample = true;
+    } else if (t === "--json") {
+      json = true;
     }
   }
 
-  return { cmd, workspaceRoot, userId, pollMs, dumpSample };
+  return { cmd, workspaceRoot, userId, pollMs, dumpSample, json, reset };
+}
+
+/** Show (or reset) the local wording profile used for the rules file and MCP context. */
+export async function runStyle(args: { userId: string; json: boolean; reset: boolean }): Promise<void> {
+  const where = await styleStorePath();
+  if (args.reset) {
+    await resetStyleProfile(args.userId);
+    console.log(`Wording profile for ${args.userId} deleted (${where ?? "in-memory"}).`);
+    return;
+  }
+  const profile = await loadStyleProfile(args.userId);
+  if (args.json) {
+    console.log(JSON.stringify({ userId: args.userId, store: where, ...summarizeStyle(profile) }, null, 2));
+    return;
+  }
+  console.log(`userId: ${args.userId}`);
+  console.log(`store: ${where ?? "(in-memory)"}`);
+  console.log("");
+  const guide = renderStyleGuide(profile);
+  console.log(
+    guide ||
+      `Only ${profile.messageCount} message(s) observed; the wording guide appears after ${MIN_MESSAGES_FOR_GUIDE}.`
+  );
 }
 
 export function runInspect(workspaceRoot: string, dumpSample = false): void {
@@ -123,7 +166,15 @@ export function runWatchCli(args: {
 }
 
 export function main(argv: string[]): void {
-  const { cmd, workspaceRoot, userId, pollMs, dumpSample } = parseArgs(argv);
+  const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, reset } = parseArgs(argv);
+
+  if (cmd === "style") {
+    runStyle({ userId, json, reset }).catch((e) => {
+      console.error("[fedlearn-watcher] style:", e instanceof Error ? e.message : e);
+      process.exitCode = 1;
+    });
+    return;
+  }
 
   if (cmd === "inspect") {
     runInspect(workspaceRoot, dumpSample);
