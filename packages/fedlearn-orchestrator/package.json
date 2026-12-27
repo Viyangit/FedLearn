@@ -1,6 +1,6 @@
 {
   "name": "@viyrockan/fedlearn-orchestrator",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Guaranteed per-turn orchestration wrapper for FedLearn MCP tool flow",
   "license": "MIT",
   "type": "module",
@@ -32,7 +32,7 @@
     "test": "npm run build && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "fedlearn-core": "^0.2.4"
+    "fedlearn-core": "^0.2.6"
   },
   "devDependencies": {
     "typescript": "5.4.5"

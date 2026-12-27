@@ -1,6 +1,6 @@
 {
   "name": "@viyrockan/fedlearn-adapter",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "type": "module",
   "description": "On-device LoRA adapter (~150KB) with EWC continual learning",
   "main": "dist/index.js",

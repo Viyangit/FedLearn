@@ -1,6 +1,6 @@
 {
   "name": "fedlearn-core",
-  "version": "0.2.5",
+  "version": "0.2.6",
   "description": "FedLearn TypeScript browser/runtime scaffold",
   "license": "MIT",
   "repository": {
@@ -42,7 +42,7 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@viyrockan/fedlearn-adapter": "^0.1.1"
+    "@viyrockan/fedlearn-adapter": "^0.1.2"
   },
   "devDependencies": {
     "typescript": "5.4.5"

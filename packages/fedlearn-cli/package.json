@@ -1,6 +1,6 @@
 {
   "name": "@viyrockan/fedlearn",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Single CLI entrypoint for FedLearn dashboard and Cursor disk watcher",
   "license": "MIT",
   "type": "module",
@@ -20,8 +20,8 @@
     "test": "node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@viyrockan/fedlearn-ui": "^0.1.1",
-    "@viyrockan/fedlearn-watcher": "^0.1.1"
+    "@viyrockan/fedlearn-ui": "^0.1.3",
+    "@viyrockan/fedlearn-watcher": "^0.1.3"
   },
   "publishConfig": {
     "access": "public",

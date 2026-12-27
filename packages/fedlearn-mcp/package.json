@@ -1,6 +1,6 @@
 {
   "name": "@viyrockan/fedlearn-mcp",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "MCP integration for FedLearn local continual learning (Cursor, Claude Desktop, AntiGravity)",
   "license": "MIT",
   "repository": {
@@ -41,7 +41,7 @@
   "dependencies": {
     "@cfworker/json-schema": "^4.1.1",
     "@modelcontextprotocol/server": "2.0.0-alpha.2",
-    "fedlearn-core": "^0.2.4",
+    "fedlearn-core": "^0.2.6",
     "zod": "^4.0.0"
   },
   "devDependencies": {

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.6
+
+- Added the local wording profile, including opt-in sharing, approved words, and startup cleanup of old Cursor rules text.
+- Required `@viyrockan/fedlearn-adapter` ^0.1.2 for flat weight read and delta apply.
+
 ## 0.2.3
 
 - Fixed dashboard personalization initialization so zero retained sessions render `0% personalised`.
