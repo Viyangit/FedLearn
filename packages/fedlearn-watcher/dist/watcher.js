@@ -114,7 +114,7 @@ export class FedLearnWatcherRun {
             // No-op unless the user opted in with `fedlearn style enable`.
             const style = await learnStyleFromMessages(this.opts.userId, learnedUserMessages);
             const reloaded = await LocalAdapter.load(this.opts.userId);
-            writeFedlearnGeneratedMdcSync(this.opts.workspaceRoot, reloaded, state.recentUserMessages, renderStyleGuide(style));
+            writeFedlearnGeneratedMdcSync(this.opts.workspaceRoot, reloaded, state.recentUserMessages, renderStyleGuide(style), style.enabled);
             this.opts.onLearned?.({ pairs: successPairs });
         }
         this.persistState(state, pendingOut, consumedSet, pairSet);

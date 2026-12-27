@@ -1,8 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fedlearn-style-"));
 const styleFile = path.join(tmpDir, "style.json");
@@ -21,8 +23,33 @@ const {
   renderStylePreview,
   resetStyleProfile,
   setStyleEnabled,
-  summarizeStyle
+  summarizeStyle,
+  holdStyleStoreLock
 } = await import("../dist/index.js");
+
+const distUrl = pathToFileURL(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "../dist/index.js")
+).href;
+
+function runChild(source, env) {
+  return spawn(process.execPath, ["--input-type=module", "-e", source], {
+    env: { ...process.env, ...env },
+    stdio: ["ignore", "pipe", "pipe"]
+  });
+}
+
+function waitExit(child) {
+  return new Promise((resolve, reject) => {
+    let err = "";
+    child.stderr.on("data", (c) => {
+      err += c.toString("utf8");
+    });
+    child.on("exit", (code) => {
+      if (code === 0) resolve();
+      else reject(new Error(`child exited ${code}: ${err}`));
+    });
+  });
+}
 
 const SECRETS = [
   "sk-abcdef1234567890abcdef",
@@ -152,8 +179,11 @@ test("shared guide is opt-in, habits plus approved words only, and states where 
 });
 
 test("collection stays off until enable; approve only accepts observed words", async () => {
+  const before = fs.existsSync(styleFile) ? fs.readFileSync(styleFile, "utf-8") : null;
   await learnStyleFromMessages("opt-user", ["could we just push it ??", "now what is left", "could we just merge ??"]);
   assert.equal((await loadStyleProfile("opt-user")).messageCount, 0);
+  const after = fs.existsSync(styleFile) ? fs.readFileSync(styleFile, "utf-8") : null;
+  assert.equal(after, before, "sharing off must not create or rewrite the profile store");
 
   await setStyleEnabled("opt-user", true);
   await learnStyleFromMessages("opt-user", ["could we just push it ??", "now what is left", "could we just merge ??"]);
@@ -203,4 +233,62 @@ test("storage round-trips through FEDLEARN_STYLE_STORE and reset deletes only th
   assert.equal((await loadStyleProfile("bob")).messageCount, 1);
   const onDisk = JSON.parse(fs.readFileSync(styleFile, "utf-8"));
   assert.deepEqual(Object.keys(onDisk), ["bob"]);
+});
+
+test("two processes updating the same store both keep their messages", async () => {
+  const store = path.join(tmpDir, "two-proc.json");
+  const env = { FEDLEARN_STYLE_STORE: store };
+  process.env.FEDLEARN_STYLE_STORE = store;
+  await setStyleEnabled("shared-user", true);
+  const source = (tag) => `
+    const lib = await import(${JSON.stringify(distUrl)});
+    for (let i = 0; i < 8; i++) {
+      await lib.learnStyleFromMessages("shared-user", ["${tag} message " + i + " about widgets"]);
+    }
+  `;
+  const a = runChild(source("alpha"), env);
+  const b = runChild(source("beta"), env);
+  await Promise.all([waitExit(a), waitExit(b)]);
+  assert.equal((await loadStyleProfile("shared-user")).messageCount, 16);
+  process.env.FEDLEARN_STYLE_STORE = styleFile;
+});
+
+test("a lock held by a live process is not taken, and a killed holder is recovered at once", async () => {
+  const store = path.join(tmpDir, "lock.json");
+  process.env.FEDLEARN_STYLE_STORE = store;
+  await setStyleEnabled("lock-user", true);
+
+  const holder = runChild(
+    `
+    const lib = await import(${JSON.stringify(distUrl)});
+    await lib.holdStyleStoreLock();
+    process.stdout.write("locked\\n");
+    setInterval(() => {}, 1000);
+    `,
+    { FEDLEARN_STYLE_STORE: store }
+  );
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("holder did not lock")), 5000);
+    holder.stdout.on("data", (chunk) => {
+      if (chunk.toString("utf8").includes("locked")) {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+
+  let finishedWhileHeld = false;
+  const pending = learnStyleFromMessages("lock-user", ["still waiting on the live lock"]).then(() => {
+    finishedWhileHeld = true;
+  });
+  await new Promise((r) => setTimeout(r, 400));
+  assert.equal(finishedWhileHeld, false, "must not take a lock owned by a live process");
+
+  holder.kill("SIGKILL");
+  await new Promise((r) => holder.once("exit", r));
+  const started = Date.now();
+  await pending;
+  assert.ok(Date.now() - started < 2000, "dead holder lock should be recovered immediately");
+  assert.equal((await loadStyleProfile("lock-user")).messageCount, 1);
+  process.env.FEDLEARN_STYLE_STORE = styleFile;
 });

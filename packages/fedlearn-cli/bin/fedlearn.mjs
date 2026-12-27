@@ -101,9 +101,11 @@ Usage:
   fedlearn inspect          Inspect Cursor DB paths and extracted turns
   fedlearn style            Preview the local wording profile (opt-in; nothing shared yet)
   fedlearn style enable     Start collecting wording locally
-  fedlearn style disable    Stop collecting and sharing; keep the local profile
+  fedlearn style disable    Stop collecting and sharing. Keeps the local profile.
+                            Clears wording and pattern hints from the Cursor rules file.
   fedlearn style approve w  Approve one observed word for sharing
-  fedlearn style reset      Delete the profile and clear it from the Cursor rules file
+  fedlearn style reset      Delete the local profile and clear wording from the rules file.
+                            Does not delete the rules file itself or other users' profiles.
   fedlearn help             This message
 
 User id: FEDLEARN_USER_ID, else OS username, else "fedlearn-user".
@@ -132,8 +134,21 @@ function withWorkspaceRoot(rest, cmd) {
   return [cmd, "--workspace-root", cwd, ...rest];
 }
 
+async function reconcileRules(argv) {
+  const flag = argv.findIndex((a) => a === "--workspace-root");
+  const workspaceRoot =
+    flag >= 0 && argv[flag + 1] ? path.resolve(argv[flag + 1]) : path.resolve(process.cwd());
+  try {
+    const { reconcileGeneratedWordingRules } = await import("@viyrockan/fedlearn-watcher");
+    await reconcileGeneratedWordingRules(workspaceRoot, resolveUserId());
+  } catch (e) {
+    console.error("[fedlearn] rules cleanup:", e instanceof Error ? e.message : e);
+  }
+}
+
 async function main() {
   const argv = process.argv.slice(2);
+  await reconcileRules(argv);
 
   if (argv.length === 0) {
     process.exitCode = await runNode(uiBin, []);

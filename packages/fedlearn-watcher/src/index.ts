@@ -10,3 +10,4 @@ export { clearSharedWordingSync, writeFedlearnGeneratedMdcSync } from "./rulesWr
 export { FedLearnWatcherRun, type FedLearnWatcherOptions } from "./watcher.js";
 export { processTurnsIntoPairs, turnFingerprint, pairHash, type PendingTurn } from "./pairing.js";
 export { main, runInspect, runStyle, runWatchCli } from "./cli.js";
+export { reconcileGeneratedWordingRules } from "fedlearn-core";

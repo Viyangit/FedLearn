@@ -145,7 +145,8 @@ export class FedLearnWatcherRun {
         this.opts.workspaceRoot,
         reloaded,
         state.recentUserMessages,
-        renderStyleGuide(style)
+        renderStyleGuide(style),
+        style.enabled
       );
       this.opts.onLearned?.({ pairs: successPairs });
     }

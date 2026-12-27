@@ -1,6 +1,7 @@
 ﻿import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import path from "node:path";
 
 import { startMcpServer } from "./helpers.mjs";
 
@@ -66,6 +67,29 @@ test("MCP tools: pre_turn, get_personalization_context, learn_from_turn (idempot
     assert.match(flushed, /sessionsRetained=2/);
 
     assert.equal(srv.fetchAttempts(), "", "no network egress attempted");
+  } finally {
+    await srv.close();
+  }
+});
+
+test("MCP startup removes an old wording section with example sentences", async () => {
+  const srv = await startMcpServer({ FEDLEARN_USER_ID: "mcp-upgrade-user" }, async (workspace) => {
+    const rules = path.join(workspace, ".cursor", "rules", "fedlearn.generated.mdc");
+    fs.mkdirSync(path.dirname(rules), { recursive: true });
+    fs.writeFileSync(
+      rules,
+      "## Conversation pattern hints\n\n- User sends short, direct messages.\n\n## The user's wording\n\nLearned locally from 4 messages (redacted, never uploaded).\n- Example sentences in their voice:\n  > could we just push this to git ??\n\n## FedLearn local metrics\n\n- keep me\n"
+    );
+  });
+  try {
+    const rules = path.join(srv.workspaceRoot, ".cursor", "rules", "fedlearn.generated.mdc");
+    const after = fs.readFileSync(rules, "utf8");
+    assert.doesNotMatch(after, /could we just push this to git/);
+    assert.doesNotMatch(after, /never uploaded/);
+    assert.match(after, /Wording sharing is off/);
+    assert.match(after, /keep me/);
+    const profile = await srv.callTool("get_style_profile", {});
+    assert.match(profile, /Wording sharing is off/);
   } finally {
     await srv.close();
   }

@@ -72,6 +72,50 @@ test("ensureGitignore adds the profile and generated rule without duplicating en
   }
 });
 
+const OLD_RULE = `---
+alwaysApply: true
+---
+
+# FedLearn
+
+## Conversation pattern hints
+
+- User sends short, direct messages.
+
+## The user's wording
+
+Learned locally from 4 of the user's messages (redacted, never uploaded).
+- Example sentences in their voice:
+  > could we just push this to git ??
+
+## FedLearn local metrics
+
+- keep me
+`;
+
+test("startup removes an old wording section with example sentences when sharing is off", () => {
+  const workspace = fs.mkdtempSync(path.join(tmpDir, "upgrade-"));
+  const rules = path.join(workspace, ".cursor", "rules", "fedlearn.generated.mdc");
+  fs.mkdirSync(path.dirname(rules), { recursive: true });
+  fs.writeFileSync(rules, OLD_RULE);
+  const env = {
+    ...process.env,
+    FEDLEARN_USER_ID: "upgrade-user",
+    FEDLEARN_STYLE_STORE: path.join(tmpDir, "upgrade-style.json")
+  };
+  execFileSync(process.execPath, [watcherBin, "style", "--workspace-root", workspace], {
+    env,
+    encoding: "utf-8"
+  });
+  const after = fs.readFileSync(rules, "utf8");
+  assert.doesNotMatch(after, /could we just push this to git/);
+  assert.doesNotMatch(after, /Example sentences/);
+  assert.doesNotMatch(after, /never uploaded/);
+  assert.doesNotMatch(after, /User sends short, direct messages/);
+  assert.match(after, /Wording sharing is off/);
+  assert.match(after, /keep me/);
+});
+
 test("`fedlearn-watcher style` previews locally and `style reset` clears the profile and the rules file", async () => {
   await setStyleEnabled("reset-user", true);
   await learnStyleFromMessages("reset-user", MESSAGES);

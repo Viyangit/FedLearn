@@ -9,13 +9,16 @@ export const serverEntry = path.resolve(here, "../dist/server.js");
 const blockFetch = path.resolve(here, "block-fetch.mjs");
 
 /** Spawn the stdio MCP server with an isolated temp store and `fetch` blocked. */
-export async function startMcpServer(extraEnv = {}) {
+export async function startMcpServer(extraEnv = {}, prepare) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "fedlearn-mcp-test-"));
+  if (prepare) await prepare(tmpDir);
   const storePath = path.join(tmpDir, "store.json");
   const fetchMarker = path.join(tmpDir, "fetch-attempts.log");
   const child = spawn(process.execPath, ["--import", pathToFileURL(blockFetch).href, serverEntry], {
+    cwd: tmpDir,
     env: {
       ...process.env,
+      FEDLEARN_WORKSPACE_ROOT: tmpDir,
       FEDLEARN_LOCAL_STORE: storePath,
       FEDLEARN_FETCH_MARKER: fetchMarker,
       FEDLEARN_MCP_AGENT_LOG: "0",
@@ -77,6 +80,7 @@ export async function startMcpServer(extraEnv = {}) {
   return {
     init,
     storePath,
+    workspaceRoot: tmpDir,
     fetchMarker,
     listTools: () => request("tools/list", {}),
     async callTool(name, args) {

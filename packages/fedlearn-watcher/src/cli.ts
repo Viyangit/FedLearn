@@ -1,5 +1,6 @@
 import path from "node:path";
 import {
+  reconcileGeneratedWordingRules,
   approveStyleWords,
   loadStyleProfile,
   renderStylePreview,
@@ -222,7 +223,16 @@ export function runWatchCli(args: {
 }
 
 export function main(argv: string[]): void {
-  const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, styleAction, styleWords } = parseArgs(argv);
+  const parsed = parseArgs(argv);
+  void reconcileGeneratedWordingRules(parsed.workspaceRoot, parsed.userId)
+    .catch((e) => {
+      console.error("[fedlearn-watcher] rules cleanup:", e instanceof Error ? e.message : e);
+    })
+    .then(() => dispatch(parsed));
+}
+
+function dispatch(parsed: ReturnType<typeof parseArgs>): void {
+  const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, styleAction, styleWords } = parsed;
 
   if (cmd === "style") {
     runStyle({ userId, workspaceRoot, json, action: styleAction, words: styleWords }).catch((e) => {

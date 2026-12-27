@@ -2,7 +2,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { adaptivePct, sessionLabel } from "fedlearn-core";
 import { extractStyleHints } from "./styleHints.js";
-export function writeFedlearnGeneratedMdcSync(workspaceRoot, adapter, recentUserMessages, styleGuide = "") {
+export function writeFedlearnGeneratedMdcSync(workspaceRoot, adapter, recentUserMessages, styleGuide = "", sharingEnabled = false) {
     const rulesDir = path.join(workspaceRoot, ".cursor", "rules");
     fs.mkdirSync(rulesDir, { recursive: true });
     const outPath = path.join(rulesDir, "fedlearn.generated.mdc");
@@ -10,10 +10,12 @@ export function writeFedlearnGeneratedMdcSync(workspaceRoot, adapter, recentUser
     const sessions = summary.sessionsRetained;
     const pct = adaptivePct(sessions);
     const label = sessionLabel(sessions);
-    const hints = extractStyleHints(recentUserMessages);
-    const hintsBlock = hints.length > 0
-        ? hints.map((h) => `- ${h}`).join("\n")
-        : "- (Not enough recent user messages to infer patterns yet.)";
+    const hints = sharingEnabled ? extractStyleHints(recentUserMessages) : [];
+    const hintsBlock = !sharingEnabled
+        ? "- (Conversation-pattern hints are off until wording sharing is enabled.)"
+        : hints.length > 0
+            ? hints.map((h) => `- ${h}`).join("\n")
+            : "- (Not enough recent user messages to infer patterns yet.)";
     const wordingBlock = styleGuide.trim().length > 0
         ? styleGuide
         : "- (Wording sharing is off. Opt in with `fedlearn style enable`, then approve words with `fedlearn style approve <word>`.)";

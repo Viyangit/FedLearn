@@ -33,6 +33,7 @@ export {
   StyleStoreCorruptError,
   approveStyleWords,
   emptyStyleProfile,
+  holdStyleStoreLock,
   learnStyleFromMessages,
   loadStyleProfile,
   observeMessage,
@@ -48,6 +49,11 @@ export {
   unapproveStyleWords
 } from "./style_profile.js";
 export type { StyleProfile, StyleSummary } from "./style_profile.js";
+export {
+  GENERATED_RULE_RELATIVE,
+  reconcileGeneratedWordingRules,
+  wordingSectionIsOldFormat
+} from "./wording_rules.js";
 export { applyGaussianDp, clipL2, fillStandardNormal, l2Norm } from "./dp.js";
 export type { DpConfig, DpResult } from "./dp.js";
 export {

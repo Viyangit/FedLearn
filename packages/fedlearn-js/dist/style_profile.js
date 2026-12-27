@@ -417,6 +417,96 @@ async function writeAll(file, all) {
     throw last;
 }
 const storeChains = new Map();
+function pidIsAlive(pid) {
+    if (!Number.isInteger(pid) || pid <= 0)
+        return false;
+    try {
+        process.kill(pid, 0);
+        return true;
+    }
+    catch (err) {
+        // EPERM means the process exists but this user cannot signal it.
+        return err.code === "EPERM";
+    }
+}
+/**
+ * Take the store lock. The lock file contains the owner pid.
+ * A lock whose owner is gone is removed immediately. A lock owned by a live process is never taken.
+ */
+async function acquireLock(lockPath) {
+    // @ts-ignore dynamic import only resolved at node runtime
+    const fs = await import("node:fs/promises");
+    for (;;) {
+        try {
+            const handle = await fs.open(lockPath, "wx");
+            await handle.writeFile(String(process.pid));
+            return async () => {
+                await handle.close();
+                try {
+                    const owner = (await fs.readFile(lockPath, "utf-8")).trim();
+                    if (owner === String(process.pid))
+                        await fs.unlink(lockPath);
+                }
+                catch {
+                    // already released
+                }
+            };
+        }
+        catch (err) {
+            if (err.code !== "EEXIST")
+                throw err;
+        }
+        let ownerText = "";
+        try {
+            ownerText = (await fs.readFile(lockPath, "utf-8")).trim();
+        }
+        catch {
+            continue;
+        }
+        // The owner writes its pid just after creating the file. An empty lock is only abandoned
+        // if it stays empty; a lock with a live pid is never taken.
+        if (!ownerText) {
+            await new Promise((r) => setTimeout(r, 50));
+            try {
+                ownerText = (await fs.readFile(lockPath, "utf-8")).trim();
+            }
+            catch {
+                continue;
+            }
+            if (!ownerText) {
+                try {
+                    const st = await fs.stat(lockPath);
+                    if (Date.now() - st.mtimeMs > 2_000)
+                        await fs.unlink(lockPath);
+                }
+                catch {
+                    // gone
+                }
+            }
+            continue;
+        }
+        const owner = Number.parseInt(ownerText, 10);
+        if (!Number.isInteger(owner) || !pidIsAlive(owner)) {
+            try {
+                const again = (await fs.readFile(lockPath, "utf-8")).trim();
+                if (again === ownerText)
+                    await fs.unlink(lockPath);
+            }
+            catch {
+                // another waiter already recovered it
+            }
+            continue;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+    }
+}
+/** Hold the style-store lock until the returned function is called. Used by tests that kill a holder. */
+export async function holdStyleStoreLock() {
+    const file = await styleStorePath();
+    if (!file)
+        throw new Error("style store lock requires a file store");
+    return acquireLock(`${file}.lock`);
+}
 /** Serialize read-modify-write on one store, in this process and across processes. */
 async function withStoreLock(file, fn) {
     const prev = storeChains.get(file) ?? Promise.resolve();
@@ -426,45 +516,12 @@ async function withStoreLock(file, fn) {
     });
     storeChains.set(file, prev.then(() => gate, () => gate));
     await prev.catch(() => { });
-    // @ts-ignore dynamic import only resolved at node runtime
-    const fs = await import("node:fs/promises");
-    const lockPath = `${file}.lock`;
-    const started = Date.now();
-    let handle = null;
+    const unlock = await acquireLock(`${file}.lock`);
     try {
-        while (!handle) {
-            try {
-                handle = await fs.open(lockPath, "wx");
-            }
-            catch (err) {
-                if (err.code !== "EEXIST")
-                    throw err;
-                try {
-                    const st = await fs.stat(lockPath);
-                    if (Date.now() - st.mtimeMs > 15_000)
-                        await fs.unlink(lockPath);
-                }
-                catch {
-                    // lock disappeared; retry
-                }
-                if (Date.now() - started > 10_000) {
-                    throw new Error(`timed out waiting for style store lock ${lockPath}`);
-                }
-                await new Promise((r) => setTimeout(r, 20));
-            }
-        }
         return await fn();
     }
     finally {
-        if (handle) {
-            await handle.close();
-            try {
-                await fs.unlink(lockPath);
-            }
-            catch {
-                // already gone
-            }
-        }
+        await unlock();
         release();
     }
 }
@@ -581,12 +638,18 @@ export async function unapproveStyleWords(userId, words) {
  * No-op while the profile is not opted in.
  */
 export async function learnStyleFromMessages(userId, messages) {
-    return mutateProfile(userId, (p) => {
-        if (!p.enabled)
-            return;
+    const file = await styleStorePath();
+    const run = async () => {
+        const profile = await readProfile(userId);
+        // Sharing off: do not observe, and do not create or rewrite the store.
+        if (!profile.enabled)
+            return profile;
         for (const m of messages)
-            observeMessage(p, m);
-    });
+            observeMessage(profile, m);
+        await writeProfile(profile);
+        return profile;
+    };
+    return file ? withStoreLock(file, run) : run();
 }
 export async function resetStyleProfile(userId) {
     const file = await styleStorePath();

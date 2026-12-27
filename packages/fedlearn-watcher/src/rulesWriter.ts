@@ -8,7 +8,8 @@ export function writeFedlearnGeneratedMdcSync(
   workspaceRoot: string,
   adapter: LocalAdapter,
   recentUserMessages: string[],
-  styleGuide = ""
+  styleGuide = "",
+  sharingEnabled = false
 ): void {
   const rulesDir = path.join(workspaceRoot, ".cursor", "rules");
   fs.mkdirSync(rulesDir, { recursive: true });
@@ -20,9 +21,10 @@ export function writeFedlearnGeneratedMdcSync(
   const pct = adaptivePct(sessions);
   const label = sessionLabel(sessions);
 
-  const hints = extractStyleHints(recentUserMessages);
-  const hintsBlock =
-    hints.length > 0
+  const hints = sharingEnabled ? extractStyleHints(recentUserMessages) : [];
+  const hintsBlock = !sharingEnabled
+    ? "- (Conversation-pattern hints are off until wording sharing is enabled.)"
+    : hints.length > 0
       ? hints.map((h) => `- ${h}`).join("\n")
       : "- (Not enough recent user messages to infer patterns yet.)";
 

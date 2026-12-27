@@ -1,5 +1,5 @@
 import path from "node:path";
-import { approveStyleWords, loadStyleProfile, renderStylePreview, resetStyleProfile, setStyleEnabled, styleStorePath, summarizeStyle, unapproveStyleWords } from "fedlearn-core";
+import { reconcileGeneratedWordingRules, approveStyleWords, loadStyleProfile, renderStylePreview, resetStyleProfile, setStyleEnabled, styleStorePath, summarizeStyle, unapproveStyleWords } from "fedlearn-core";
 import { ensureGitignore } from "./gitignore.js";
 import { clearSharedWordingSync } from "./rulesWriter.js";
 import { findCursorStateDbPath } from "./findCursorStore.js";
@@ -162,7 +162,15 @@ export function runWatchCli(args) {
     process.on("SIGTERM", stop);
 }
 export function main(argv) {
-    const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, styleAction, styleWords } = parseArgs(argv);
+    const parsed = parseArgs(argv);
+    void reconcileGeneratedWordingRules(parsed.workspaceRoot, parsed.userId)
+        .catch((e) => {
+        console.error("[fedlearn-watcher] rules cleanup:", e instanceof Error ? e.message : e);
+    })
+        .then(() => dispatch(parsed));
+}
+function dispatch(parsed) {
+    const { cmd, workspaceRoot, userId, pollMs, dumpSample, json, styleAction, styleWords } = parsed;
     if (cmd === "style") {
         runStyle({ userId, workspaceRoot, json, action: styleAction, words: styleWords }).catch((e) => {
             console.error("[fedlearn-watcher] style:", e instanceof Error ? e.message : e);

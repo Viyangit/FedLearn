@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport } from "@modelcontextprotocol/server";
 import * as z from "zod/v4";
-import { LocalAdapter, MIN_MESSAGES_FOR_GUIDE, learnStyleFromMessages, loadStyleProfile, macroProgress, personalisationPct, renderStyleGuide } from "fedlearn-core";
+import { LocalAdapter, MIN_MESSAGES_FOR_GUIDE, learnStyleFromMessages, loadStyleProfile, macroProgress, personalisationPct, renderStyleGuide, reconcileGeneratedWordingRules } from "fedlearn-core";
 const liveStateByConversation = new Map();
 const seenTurnIdsByConversation = new Map();
 const LIVE_STATE_TTL_MS = 15 * 60 * 1000;
@@ -353,5 +353,17 @@ debugLog("H5", "server.ts:startup", "mcp server module initialized", {
     envUserId: envVar("FEDLEARN_USER_ID") ?? null
 });
 // #endregion
+// Drop wording left by older versions before any tool can put it in a prompt.
+{
+    const cwd = globalThis.process?.cwd?.() ?? ".";
+    const workspace = envVar("FEDLEARN_WORKSPACE_ROOT")?.trim() || cwd;
+    const userId = envVar("FEDLEARN_USER_ID") ?? "fedlearn-mcp-user";
+    try {
+        await reconcileGeneratedWordingRules(workspace, userId);
+    }
+    catch (e) {
+        console.error("[fedlearn-mcp] rules cleanup:", e instanceof Error ? e.message : e);
+    }
+}
 // Connect over stdio for local process-spawned MCP clients.
 await server.connect(new StdioServerTransport());

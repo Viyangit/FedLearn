@@ -73,6 +73,8 @@ export declare class StyleStoreCorruptError extends Error {
     readonly file: string;
     constructor(file: string);
 }
+/** Hold the style-store lock until the returned function is called. Used by tests that kill a holder. */
+export declare function holdStyleStoreLock(): Promise<() => Promise<void>>;
 /** Always re-reads storage so the watcher, MCP server and CLI can share one profile. */
 export declare function loadStyleProfile(userId: string): Promise<StyleProfile>;
 export declare function saveStyleProfile(profile: StyleProfile): Promise<void>;

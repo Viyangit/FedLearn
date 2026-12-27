@@ -9,7 +9,8 @@ import {
   loadStyleProfile,
   macroProgress,
   personalisationPct,
-  renderStyleGuide
+  renderStyleGuide,
+  reconcileGeneratedWordingRules
 } from "fedlearn-core";
 
 type TurnArgs = {
@@ -467,6 +468,18 @@ debugLog("H5", "server.ts:startup", "mcp server module initialized", {
   envUserId: envVar("FEDLEARN_USER_ID") ?? null
 });
 // #endregion
+
+// Drop wording left by older versions before any tool can put it in a prompt.
+{
+  const cwd = (globalThis as { process?: { cwd?: () => string } }).process?.cwd?.() ?? ".";
+  const workspace = envVar("FEDLEARN_WORKSPACE_ROOT")?.trim() || cwd;
+  const userId = envVar("FEDLEARN_USER_ID") ?? "fedlearn-mcp-user";
+  try {
+    await reconcileGeneratedWordingRules(workspace, userId);
+  } catch (e) {
+    console.error("[fedlearn-mcp] rules cleanup:", e instanceof Error ? e.message : e);
+  }
+}
 
 // Connect over stdio for local process-spawned MCP clients.
 await server.connect(new StdioServerTransport());

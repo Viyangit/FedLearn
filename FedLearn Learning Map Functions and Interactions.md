@@ -459,5 +459,8 @@ At each sector closeout:
 - Consumers:
   - Watcher writes the shared guide into `.cursor/rules/fedlearn.generated.mdc` only when sharing is on.
   - MCP: `learn_from_turn` records input only when opted in; `get_personalization_context` and `get_style_profile` return the shared guide.
-  - CLI: `fedlearn style`, `style enable`, `style disable`, `style approve <word>`, `style reset`. Reset and disable also clear the wording section of the generated rules file.
+  - CLI: `fedlearn style`, `style enable`, `style disable`, `style approve <word>`, `style reset`. See `docs/wording-profile.md` for what disable and reset each do, and for the full list of fields in the shared guide.
+- Startup of the watcher, MCP server, and CLI removes an old wording section (example sentences, phrases, or the old "never uploaded" text) when sharing is off or the file still uses that format.
+- The style-store lock records the owner pid, waits while that process is alive, and recovers immediately if it is gone.
+- While sharing is off, learned turns do not write a profile record, and conversation-pattern hints are not written to the rules file.
 - Validation: `packages/fedlearn-js/test/style-profile.test.mjs`, `packages/fedlearn-mcp/test/mcp.test.mjs`, `packages/fedlearn-watcher/test/wording.test.mjs`, `packages/fedlearn-cli/test/cli.test.mjs`.
